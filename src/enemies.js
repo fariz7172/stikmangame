@@ -201,12 +201,16 @@ export class GoblinEnemyManager {
       activeAction: null,
 
       // AI state machine
-      state: 'patrol', // patrol | taunt | chase | attack | jump_slam | hit | death | respawn_wait
+      state: 'patrol', // patrol | taunt | chase | attack | jump_slam | boss_shockwave | boss_summon | hit | death | respawn_wait
       stateTimer: 0,
       patrolTarget: zone.pos.clone(),
       patrolWait: 0.8 + Math.random() * 1.5,
       attackCooldown: 0.5,
       slamCooldownTimer: 2.2 + Math.random() * 2.5,
+      shockwaveCooldown: 7.5,
+      phase2: false,
+      summonedMinions: false,
+      isMinion: !!zone.isMinion,
       hitFired: false,
       slamLeapStart: new THREE.Vector3(),
       slamLeapTarget: new THREE.Vector3(),
@@ -232,16 +236,29 @@ export class GoblinEnemyManager {
     const next = enemy.actions.get(name);
     if (!next) return;
 
+    // Safely stop all other stale/fading actions so rapid state changes (Taunt -> Chase -> Walk)
+    // can NEVER freeze blend weights at 0 or lock the Goblin in a Taunt pose!
+    for (const act of enemy.actions.values()) {
+      if (act !== next && act.isRunning()) {
+        if (fade > 0 && act === enemy.activeAction) {
+          act.fadeOut(fade);
+        } else {
+          act.stop();
+        }
+      }
+    }
+
     next.reset();
+    next.enabled = true;
     next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
     next.clampWhenFinished = !loop && clampWhenFinished;
-    next.timeScale = timeScale;
+    next.setEffectiveTimeScale(timeScale);
+    next.setEffectiveWeight(1.0);
+    if (fade > 0 && enemy.activeAction && enemy.activeAction !== next) {
+      next.fadeIn(fade);
+    }
     next.play();
 
-    if (enemy.activeAction && enemy.activeAction !== next) {
-      if (fade > 0) enemy.activeAction.crossFadeTo(next, fade, false);
-      else enemy.activeAction.stop();
-    }
     enemy.activeAction = next;
     enemy.currentAnim = name;
   }
@@ -251,8 +268,16 @@ export class GoblinEnemyManager {
     const pct = Math.max(0, Math.min(100, (enemy.hp / Math.max(1, enemy.maxHp)) * 100));
     enemy.uiBar.style.width = `${pct.toFixed(1)}%`;
     enemy.uiLv.textContent = `Lv.${enemy.level}`;
-    enemy.uiName.textContent = enemy.title;
-    enemy.uiSkill.classList.toggle('hidden', enemy.state !== 'jump_slam' || enemy.hitFired);
+    enemy.uiName.textContent = enemy.phase2 ? `🔥 ${enemy.title}` : enemy.title;
+    const showSkill = (
+      (enemy.state === 'jump_slam' && !enemy.hitFired)
+      || (enemy.state === 'boss_shockwave' && !enemy.hitFired)
+      || enemy.state === 'boss_summon'
+    );
+    if (enemy.state === 'boss_shockwave') enemy.uiSkill.textContent = '⚠️ SHOCKWAVE 360°!';
+    else if (enemy.state === 'boss_summon') enemy.uiSkill.textContent = '👑 MEMANGGIL PASUKAN!';
+    else enemy.uiSkill.textContent = '⚠️ JUMP SLAM!';
+    enemy.uiSkill.classList.toggle('hidden', !showSkill);
   }
 
   getLivingEnemies() {
@@ -349,6 +374,9 @@ export class GoblinEnemyManager {
     enemy.hitFired = false;
     enemy.attackCooldown = 0.8;
     enemy.slamCooldownTimer = 2.8 + Math.random() * 2.5;
+    enemy.shockwaveCooldown = 7.5;
+    enemy.phase2 = false;
+    enemy.summonedMinions = false;
     enemy.knockVel.set(0, 0, 0);
     enemy.model.scale.setScalar(stats.scale);
     enemy.root.position.copy(enemy.zone.pos);
@@ -411,9 +439,21 @@ export class GoblinEnemyManager {
       if (en.showBarTimer > 0) en.showBarTimer = Math.max(0, en.showBarTimer - dt);
       if (en.attackCooldown > 0) en.attackCooldown = Math.max(0, en.attackCooldown - dt);
       if (en.slamCooldownTimer > 0) en.slamCooldownTimer = Math.max(0, en.slamCooldownTimer - dt);
+      if (en.shockwaveCooldown > 0) en.shockwaveCooldown = Math.max(0, en.shockwaveCooldown - dt);
+
+      // Subtle crimson-gold Phase 2 rage pulse on Goblin Chief!
+      if (en.phase2 && en.alive && en.hitFlashTimer <= 0) {
+        const pulse = 0.25 + 0.15 * Math.sin(performance.now() * 0.009);
+        for (const m of en.flashMaterials) {
+          if (m.emissive) {
+            m.emissive.setRGB(0.95 * pulse, 0.22 * pulse, 0.08 * pulse);
+            m.emissiveIntensity = 1.0;
+          }
+        }
+      }
 
       // Apply decaying knockback impulse
-      if (en.knockVel.lengthSq() > 0.01 && en.alive && en.state !== 'jump_slam') {
+      if (en.knockVel.lengthSq() > 0.01 && en.alive && en.state !== 'jump_slam' && en.state !== 'boss_shockwave' && en.state !== 'boss_summon') {
         en.root.position.addScaledVector(en.knockVel, dt);
         en.knockVel.multiplyScalar(Math.max(0, 1 - dt * 8.5));
       }
@@ -426,11 +466,20 @@ export class GoblinEnemyManager {
             world.spawnParticles(en.root.position.clone().add(new THREE.Vector3(0, 0.45, 0)), 0x94a3b8, 12, 2.8, 0.09);
           }
           en.root.visible = false;
-          en.state = 'respawn_wait';
-          en.respawnTimer = en.tier === 'boss' ? 24.0 : 16.0;
+          if (en.isMinion) {
+            // Summoned Boss minions disappear cleanly once killed instead of respawning forever!
+            en.state = 'gone';
+            if (en.uiEl && en.uiEl.parentNode) en.uiEl.parentNode.removeChild(en.uiEl);
+            en.uiEl = null;
+          } else {
+            en.state = 'respawn_wait';
+            en.respawnTimer = en.tier === 'boss' ? 24.0 : 16.0;
+          }
         }
         continue;
       }
+
+      if (en.state === 'gone') continue;
 
       if (en.state === 'respawn_wait') {
         en.respawnTimer -= dt;
@@ -454,14 +503,114 @@ export class GoblinEnemyManager {
           this._playAnim(en, en.state === 'chase' ? 'Run' : 'Walk', { loop: true, fade: 0.12 });
         }
       }
-      // State: TAUNT (brief battle cry before charging!)
+      // Check Boss Phase 2 Rage trigger (≤ 60% HP)
+      if (en.tier === 'boss' && en.alive && !en.phase2 && en.hp <= en.maxHp * 0.60) {
+        en.phase2 = true;
+        en.speed *= 1.15;
+        en.shockwaveCooldown = 1.5;
+        this._syncEnemyUI(en);
+        if (world) {
+          world.spawnSlashWave(en.root.position, 5.2, 0xef4444);
+          world.spawnParticles(en.root.position.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xf97316, 22, 5.0, 0.11);
+        }
+        if (callbacks.onBossPhase2) callbacks.onBossPhase2(en);
+      }
+
+      // State: TAUNT (brief battle cry before charging — guaranteed clean exit!)
       else if (en.state === 'taunt') {
+        if (!en.root.visible) en.root.visible = true;
         en.stateTimer += dt;
         if (playerPos) this._rotateToward(en, playerPos.x, playerPos.z, dt, 10.0);
-        if (en.stateTimer >= 0.78) {
+        if (en.stateTimer >= 0.72) {
+          en.stateTimer = 0;
+          if (playerTargetable && playerPos && distToPlayer < en.aggroRange + 6.0) {
+            en.state = 'chase';
+            this._playAnim(en, 'Run', { loop: true, fade: 0.10, forceRestart: true });
+          } else {
+            en.state = 'patrol';
+            en.patrolTarget.copy(en.zone.pos);
+            this._playAnim(en, 'Walk', { loop: true, fade: 0.12, forceRestart: true });
+          }
+        }
+      }
+      // State: BOSS SKILL #1 — 360° GROUND SHOCKWAVE!
+      else if (en.state === 'boss_shockwave') {
+        en.stateTimer += dt;
+        const impactAt = 1.05;
+        const totalDur = 1.55;
+        const fillU = Math.min(1.0, en.stateTimer / impactAt);
+        en.teleGroup.position.set(en.root.position.x, en.root.position.y + 0.08, en.root.position.z);
+        en.teleGroup.scale.setScalar(2.9); // ~6.6m Boss Shockwave radius!
+        en.teleGroup.visible = !en.hitFired;
+        en.teleFill.scale.setScalar(Math.max(0.08, fillU));
+        en.teleOuterMat.opacity = 0.65 + Math.sin(en.stateTimer * 26) * 0.3;
+        en.teleFillMat.opacity = 0.16 + fillU * 0.34;
+
+        if (!en.hitFired && en.stateTimer >= impactAt) {
+          en.hitFired = true;
+          en.teleGroup.visible = false;
+          en.teleGroup.scale.setScalar(1.0);
+          this._syncEnemyUI(en);
+
+          const waveRadius = 6.6;
+          if (world) {
+            world.spawnSlashWave(en.root.position, waveRadius, 0xef4444);
+            world.spawnParticles(en.root.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 0xf97316, 26, 6.2, 0.12, 9.0);
+          }
+          const hitPlayer = playerTargetable && playerPos && distToPlayer <= waveRadius && (playerPos.y - en.root.position.y < 1.15);
+          if (callbacks.onBossShockwaveImpact) {
+            callbacks.onBossShockwaveImpact(en, en.root.position.clone(), hitPlayer);
+          }
+        }
+        if (en.stateTimer >= totalDur) {
           en.state = 'chase';
           en.stateTimer = 0;
-          this._playAnim(en, 'Run', { loop: true, fade: 0.12 });
+          en.hitFired = false;
+          en.teleGroup.visible = false;
+          en.teleGroup.scale.setScalar(1.0);
+          en.shockwaveCooldown = 8.5;
+          en.attackCooldown = 0.9;
+          this._syncEnemyUI(en);
+          this._playAnim(en, 'Run', { loop: true, fade: 0.12, forceRestart: true });
+        }
+      }
+      // State: BOSS SKILL #2 — SUMMON 2 GOBLIN MINIONS (≤ 50% HP, once per fight!)
+      else if (en.state === 'boss_summon') {
+        en.stateTimer += dt;
+        if (!en.hitFired && en.stateTimer >= 0.75) {
+          en.hitFired = true;
+          en.summonedMinions = true;
+          this._syncEnemyUI(en);
+          if (world) {
+            world.spawnParticles(en.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 0x4ade80, 22, 4.8, 0.11);
+          }
+          for (const side of [-1, 1]) {
+            const ang = en.facingAngle + side * (Math.PI * 0.45);
+            const sx = en.root.position.x + Math.sin(ang) * 3.4;
+            const sz = en.root.position.z + Math.cos(ang) * 3.4;
+            const sy = world ? world.getGroundHeight(sx, sz).y : en.root.position.y;
+            const minionZone = {
+              id: `${en.id}_minion_${Date.now()}_${side > 0 ? 'r' : 'l'}`,
+              baseLevel: Math.max(1, en.level - 2),
+              tier: 'scout',
+              pos: new THREE.Vector3(sx, sy, sz),
+              patrolRadius: 5.0,
+              isMinion: true,
+            };
+            const minion = this._createGoblinInstance(minionZone, Math.max(1, playerLevel - 1));
+            minion.state = 'chase';
+            this._playAnim(minion, 'Run', { loop: true, fade: 0 });
+            if (world) world.spawnParticles(minionZone.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0x4ade80, 14, 3.2, 0.09);
+            this.enemies.push(minion);
+          }
+          if (callbacks.onBossSummon) callbacks.onBossSummon(en);
+        }
+        if (en.stateTimer >= 1.25) {
+          en.state = 'chase';
+          en.stateTimer = 0;
+          en.hitFired = false;
+          this._syncEnemyUI(en);
+          this._playAnim(en, 'Run', { loop: true, fade: 0.12, forceRestart: true });
         }
       }
       // State: CLUB MELEE ATTACK
@@ -563,8 +712,26 @@ export class GoblinEnemyManager {
         } else {
           this._rotateToward(en, playerPos.x, playerPos.z, dt, 10.0);
 
+          // Trigger Boss Phase 2 Minion Summon (≤ 50% HP, once!)
+          if (en.tier === 'boss' && en.phase2 && !en.summonedMinions && en.hp <= en.maxHp * 0.50 && distToPlayer <= 14.0) {
+            en.state = 'boss_summon';
+            en.stateTimer = 0;
+            en.hitFired = false;
+            this._syncEnemyUI(en);
+            this._playAnim(en, 'Taunt', { loop: false, forceRestart: true, fade: 0.08, timeScale: 1.05, clampWhenFinished: true });
+            if (callbacks.onEnemyAggro) callbacks.onEnemyAggro(en);
+          }
+          // Trigger Boss 360° Ground Shockwave!
+          else if (en.tier === 'boss' && en.phase2 && en.shockwaveCooldown <= 0 && distToPlayer <= 8.0) {
+            en.state = 'boss_shockwave';
+            en.stateTimer = 0;
+            en.hitFired = false;
+            this._syncEnemyUI(en);
+            this._playAnim(en, 'Taunt', { loop: false, forceRestart: true, fade: 0.08, timeScale: 0.9, clampWhenFinished: true });
+            if (callbacks.onEnemyStartSlam) callbacks.onEnemyStartSlam(en);
+          }
           // Trigger signature JUMP-SLAM SKILL at medium range when off cooldown!
-          if (en.slamCooldownTimer <= 0 && distToPlayer >= 2.1 && distToPlayer <= 6.2) {
+          else if (en.slamCooldownTimer <= 0 && distToPlayer >= 2.1 && distToPlayer <= 6.2) {
             en.state = 'jump_slam';
             en.stateTimer = 0;
             en.hitFired = false;
@@ -597,7 +764,7 @@ export class GoblinEnemyManager {
           en.state = 'taunt';
           en.stateTimer = 0;
           en.showBarTimer = 6.0;
-          this._playAnim(en, 'Taunt', { loop: false, forceRestart: true, fade: 0.1, timeScale: 1.35 });
+          this._playAnim(en, 'Taunt', { loop: false, forceRestart: true, fade: 0.08, timeScale: 1.35, clampWhenFinished: true });
           if (callbacks.onEnemyAggro) callbacks.onEnemyAggro(en);
         } else {
           const toTarget = this._tmpDir.set(en.patrolTarget.x - en.root.position.x, 0, en.patrolTarget.z - en.root.position.z);

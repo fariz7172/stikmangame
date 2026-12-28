@@ -3354,6 +3354,22 @@ function animate() {
           handlePlayerTakeDamage(en, en.slamAtk, true, impactPt);
         }
       },
+      onBossPhase2: (en) => {
+        sfx.goblinTaunt();
+        combat.camShake = Math.max(combat.camShake, 0.22);
+        showToast(`👑🔥 ${en.title} MURKA (FASE 2)! Hati-hati Shockwave 360° & Pasukan!`, 'hot');
+      },
+      onBossShockwaveImpact: (en, impactPt, hitPlayer) => {
+        sfx.groundSlam();
+        combat.camShake = Math.max(combat.camShake, 0.34);
+        if (hitPlayer) {
+          handlePlayerTakeDamage(en, Math.round(en.atk * 1.8), true, impactPt);
+        }
+      },
+      onBossSummon: () => {
+        sfx.goblinTaunt();
+        showToast('👑 Goblin Chief memanggil 2 Goblin Pengintai!', 'hot');
+      },
     });
   }
   if (world) {

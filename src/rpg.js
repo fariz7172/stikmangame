@@ -55,10 +55,10 @@ export const ENEMY_TIERS = {
     hpMult: 2.35,
     atkMult: 1.55,
     expMult: 2.60,
-    scale: 2.25,
+    scale: 4.5,
     speed: 3.70,
     slamCooldown: 5.2,
-    aggroRange: 13.5,
+    aggroRange: 16.0,
   },
 };
 

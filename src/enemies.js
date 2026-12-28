@@ -621,7 +621,8 @@ export class GoblinEnemyManager {
         const hitAt = 0.44;
         if (!en.hitFired && en.stateTimer >= hitAt) {
           en.hitFired = true;
-          if (playerTargetable && playerPos && distToPlayer < 1.95 * en.scale) {
+          const hitReach = en.tier === 'boss' ? 4.8 : 1.95 * en.scale;
+          if (playerTargetable && playerPos && distToPlayer < hitReach) {
             if (callbacks.onEnemyHitPlayer) {
               callbacks.onEnemyHitPlayer(en, en.atk, false, en.root.position);
             }
@@ -743,13 +744,13 @@ export class GoblinEnemyManager {
             if (callbacks.onEnemyStartSlam) callbacks.onEnemyStartSlam(en);
           }
           // Close-range wooden club smash!
-          else if (distToPlayer <= 1.65 * en.scale && en.attackCooldown <= 0) {
+          else if (distToPlayer <= (en.tier === 'boss' ? 4.2 : 1.65 * en.scale) && en.attackCooldown <= 0) {
             en.state = 'attack';
             en.stateTimer = 0;
             en.hitFired = false;
             const useCombo = Math.random() < 0.35;
             this._playAnim(en, useCombo ? 'Attack_Combo' : 'Attack', { loop: false, forceRestart: true, fade: 0.08, timeScale: 1.15 });
-          } else if (distToPlayer > 1.35 * en.scale) {
+          } else if (distToPlayer > (en.tier === 'boss' ? 3.2 : 1.35 * en.scale)) {
             const dir = this._tmpDir.set(playerPos.x - en.root.position.x, 0, playerPos.z - en.root.position.z).normalize();
             en.root.position.addScaledVector(dir, en.speed * dt);
             this._playAnim(en, 'Run', { loop: true, fade: 0.14 });

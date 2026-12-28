@@ -11,7 +11,7 @@ export const WEAPON_META = {
     name: 'Long Sword',
     shortName: 'Pedang',
     icon: '⚔️',
-    hotkey: 'G',
+    hotkey: '1',
     category: 'melee',
     maxDurability: 25,
     desc: 'Pedang jarak dekat ber-durability (bisa diperbaiki dengan 1 Kayu 🪵).',
@@ -21,7 +21,7 @@ export const WEAPON_META = {
     name: 'Pistol Steampunk',
     shortName: 'Pistol',
     icon: '🔫',
-    hotkey: '1',
+    hotkey: '2',
     category: 'ranged',
     ammoKey: 'pistol',
     maxMag: 6,
@@ -34,7 +34,7 @@ export const WEAPON_META = {
     name: 'Shotgun',
     shortName: 'Shotgun',
     icon: '💥',
-    hotkey: '2',
+    hotkey: '3',
     category: 'ranged',
     ammoKey: 'shotgun',
     maxMag: 2,
@@ -47,7 +47,7 @@ export const WEAPON_META = {
     name: 'AK-43 Rifle',
     shortName: 'AK-43',
     icon: '🔥',
-    hotkey: 'Q',
+    hotkey: '4',
     category: 'ranged',
     ammoKey: 'ak43',
     maxMag: 30,
@@ -60,7 +60,7 @@ export const WEAPON_META = {
     name: 'Busur Panah',
     shortName: 'Panah',
     icon: '🏹',
-    hotkey: '3',
+    hotkey: '5',
     category: 'ranged',
     ammoKey: 'bow',
     directAmmo: true,
@@ -74,6 +74,15 @@ export const AMMO_META = {
   shotgun: { id: 'shotgun', name: 'Peluru Shotgun', icon: '🔸', max: 24,  packAmount: 6  },
   ak43:    { id: 'ak43',    name: 'Peluru AK-43',   icon: '🔥', max: 120, packAmount: 30 },
   bow:     { id: 'bow',     name: 'Anak Panah',     icon: '🏹', max: 40,  packAmount: 10 },
+};
+
+export const POTION_META = {
+  hp_low:  { id: 'hp_low',  kind: 'hp', grade: 'LOW',  name: 'HP Potion (Low)',  amount: 25,  icon: '🧪', color: '#ef4444', max: 20 },
+  hp_mid:  { id: 'hp_mid',  kind: 'hp', grade: 'MID',  name: 'HP Potion (Mid)',  amount: 75,  icon: '🧪', color: '#f97316', max: 15 },
+  hp_high: { id: 'hp_high', kind: 'hp', grade: 'HIGH', name: 'HP Potion (High)', amount: 180, icon: '🧪', color: '#facc15', max: 10 },
+  mp_low:  { id: 'mp_low',  kind: 'mp', grade: 'LOW',  name: 'MP Potion (Low)',  amount: 25,  icon: '💧', color: '#38bdf8', max: 20 },
+  mp_mid:  { id: 'mp_mid',  kind: 'mp', grade: 'MID',  name: 'MP Potion (Mid)',  amount: 60,  icon: '💧', color: '#818cf8', max: 15 },
+  mp_high: { id: 'mp_high', kind: 'mp', grade: 'HIGH', name: 'MP Potion (High)', amount: 120, icon: '💧', color: '#c084fc', max: 10 },
 };
 
 export class InventorySystem {
@@ -101,6 +110,55 @@ export class InventorySystem {
       wood: 0,
       crop: 0,
     };
+    this.potions = {
+      hp_low: 3,
+      hp_mid: 0,
+      hp_high: 0,
+      mp_low: 3,
+      mp_mid: 0,
+      mp_high: 0,
+    };
+    // Baseline potion slot capacity (expandable later via the Defense Skill Tree!)
+    this.maxPotionSlots = 2;
+  }
+
+  getOwnedPotions() {
+    return Object.values(POTION_META).filter((meta) => (this.potions[meta.id] || 0) > 0);
+  }
+
+  addPotion(id, amount = 1) {
+    const meta = POTION_META[id];
+    if (!meta) return { ok: false, added: 0 };
+    const cur = this.potions[id] || 0;
+    const added = Math.min(amount, Math.max(0, meta.max - cur));
+    if (added <= 0) return { ok: false, full: true, added: 0 };
+    this.potions[id] = cur + added;
+    return { ok: true, added, total: this.potions[id], meta };
+  }
+
+  usePotion(id) {
+    const meta = POTION_META[id];
+    if (!meta || (this.potions[id] || 0) <= 0) return { ok: false };
+    this.potions[id] -= 1;
+    return { ok: true, meta, remaining: this.potions[id] };
+  }
+
+  getBestAvailablePotion(kind) {
+    const order = kind === 'mp'
+      ? ['mp_low', 'mp_mid', 'mp_high']
+      : ['hp_low', 'hp_mid', 'hp_high'];
+    for (const id of order) {
+      if ((this.potions[id] || 0) > 0) return POTION_META[id];
+    }
+    return null;
+  }
+
+  getTotalPotions(kind = null) {
+    let sum = 0;
+    for (const [id, qty] of Object.entries(this.potions)) {
+      if (!kind || POTION_META[id]?.kind === kind) sum += qty || 0;
+    }
+    return sum;
   }
 
   getAmmoMax(ammoKey) {
@@ -168,8 +226,9 @@ export class InventorySystem {
   getTotalItemCount() {
     const wCount = this.getOwnedWeaponIds().length;
     const ammoStacks = Object.values(this.ammo).filter((v) => v > 0).length;
+    const potionStacks = Object.values(this.potions).filter((v) => v > 0).length;
     const matStacks = (this.materials.wood > 0 ? 1 : 0) + (this.materials.crop > 0 ? 1 : 0);
-    return wCount + ammoStacks + matStacks;
+    return wCount + ammoStacks + potionStacks + matStacks;
   }
 
   // Pick up a 3D weapon from the world!
@@ -191,7 +250,7 @@ export class InventorySystem {
           ? `⚔️ Long Sword baru diambil! Durability penuh (${w.durability}/${w.maxDurability})`
           : wasOwned
             ? `⚔️ Durability Long Sword pulih penuh (${w.durability}/${w.maxDurability})!`
-            : `⚔️ Long Sword diambil! Tekan G untuk memakai (Durability ${w.durability}/${w.maxDurability})`,
+            : `⚔️ Long Sword diambil! Tekan 1 untuk memakai (Durability ${w.durability}/${w.maxDurability})`,
       };
     }
 
@@ -207,7 +266,7 @@ export class InventorySystem {
         ok: true,
         firstTime,
         message: firstTime
-          ? `🏹 Busur Panah diambil! (+${added} Anak Panah • Tekan 3)`
+          ? `🏹 Busur Panah diambil! (+${added} Anak Panah • Tekan 5)`
           : `🏹 Quiver diisi +${added} Anak Panah (Total ${this.ammo[ammoKey]})`,
       };
     }

@@ -52,7 +52,7 @@ export const ENEMY_TIERS = {
     id: 'boss',
     title: 'Goblin Chief',
     badge: '👑 BOSS',
-    hpMult: 2.35,
+    hpMult: 47.0,
     atkMult: 1.55,
     expMult: 2.60,
     scale: 4.5,
@@ -71,6 +71,13 @@ export function calcPlayerMaxHp(level) {
   const lv = Math.max(1, Math.floor(level));
   return 100 + (lv - 1) * 20;
 }
+
+export function calcPlayerMaxMp(level) {
+  const lv = Math.max(1, Math.floor(level));
+  return 60 + (lv - 1) * 10;
+}
+
+export const SKILL_MP_COST = 20;
 
 export function calcPlayerAtkMult(level) {
   const lv = Math.max(1, Math.floor(level));
@@ -109,6 +116,8 @@ export class PlayerProgression {
     this.expToNext = calcExpToNext(1);
     this.maxHp = calcPlayerMaxHp(1);
     this.hp = this.maxHp;
+    this.maxMp = calcPlayerMaxMp(1);
+    this.mp = this.maxMp;
     this.skillPoints = 0;
     this.kills = 0;
     this.invulnTimer = 0;
@@ -159,12 +168,28 @@ export class PlayerProgression {
     return this.hp - before;
   }
 
+  restoreMp(amount) {
+    if (this.isDown) return 0;
+    const before = this.mp;
+    this.mp = Math.min(this.maxMp, this.mp + Math.max(0, Math.round(amount)));
+    return this.mp - before;
+  }
+
+  spendMp(amount) {
+    const cost = Math.max(0, Math.round(amount));
+    if (this.mp < cost) return { ok: false, missing: cost - Math.floor(this.mp) };
+    this.mp = Math.max(0, this.mp - cost);
+    this.outOfCombatTimer = 0;
+    return { ok: true, remaining: this.mp };
+  }
+
   fullRestore() {
     this.isDown = false;
     this.respawnTimer = 0;
     this.invulnTimer = 1.2;
     this.outOfCombatTimer = 0;
     this.hp = this.maxHp;
+    this.mp = this.maxMp;
   }
 
   gainExp(amount) {
@@ -179,6 +204,8 @@ export class PlayerProgression {
       this.expToNext = calcExpToNext(this.level);
       this.maxHp = calcPlayerMaxHp(this.level);
       this.hp = this.maxHp; // Full heal on Level Up!
+      this.maxMp = calcPlayerMaxMp(this.level);
+      this.mp = this.maxMp; // Full MP restore on Level Up!
     }
     return {
       gained,
@@ -205,10 +232,13 @@ export class PlayerProgression {
       return { respawned: false };
     }
 
-    // Gentle out-of-combat HP regeneration after 6 seconds without taking damage
+    // Very slow baseline out-of-combat HP regen (leaves room for future Defense Skill Tree!)
     this.outOfCombatTimer += dt;
-    if (this.outOfCombatTimer >= 6.0 && this.hp < this.maxHp) {
-      this.hp = Math.min(this.maxHp, this.hp + 3.2 * dt);
+    if (this.outOfCombatTimer >= 15.0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + 0.6 * dt);
+    }
+    if (this.outOfCombatTimer >= 5.0 && this.mp < this.maxMp) {
+      this.mp = Math.min(this.maxMp, this.mp + 2.2 * dt);
     }
     return { respawned: false };
   }

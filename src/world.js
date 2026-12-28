@@ -1,19 +1,12 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { createFlyingArrow3D, loadCachedGLTF } from './character.js';
-
-const worldDraco = new DRACOLoader();
-worldDraco.setDecoderPath('/draco/');
-const worldGltfLoader = new GLTFLoader();
-worldGltfLoader.setDRACOLoader(worldDraco);
+import { createFlyingArrow3D, gltfLoader, loadCachedGLTF } from './character.js';
 
 // Cache static GLB house asset so returning from interior to island is instantaneous!
 let cachedHousePromise = null;
 function loadCachedHouseGLB() {
   if (!cachedHousePromise) {
     cachedHousePromise = new Promise((resolve, reject) => {
-      worldGltfLoader.load('/models/asset%20builder/rumah_heru.glb', resolve, undefined, reject);
+      gltfLoader.load('/models/asset%20builder/rumah_heru.glb', resolve, undefined, reject);
     });
   }
   return cachedHousePromise;
@@ -162,6 +155,27 @@ export class StikmanWorld {
   }
 
   // Keep player cleanly outside solid cottage walls (while allowing porch & doorway entry!)
+  resolveObstacleCollision(pos, entityRadius = 0.42) {
+    for (let i = 0; i < this.trees.length; i++) {
+      const t = this.trees[i];
+      if (t.felled) continue;
+      const dx = pos.x - t.pos.x;
+      const dz = pos.z - t.pos.z;
+      const minD = 0.42 + entityRadius;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minD * minD) {
+        if (dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) / d;
+          pos.x += dx * push;
+          pos.z += dz * push;
+        } else {
+          pos.x += minD;
+        }
+      }
+    }
+  }
+
   resolveHouseCollision(pos, ignoreDoorway = false) {
     const { lx, lz } = this._worldToHouseLocal(pos.x, pos.z);
     // Main solid house volume behind porch: lx in [-3.85, 3.85], lz in [-4.15, 2.38]
@@ -951,25 +965,7 @@ export class StikmanWorld {
     moto.add(frame, handle);
     this.group.add(moto);
     this.vehicles.push({ id: 'moto', label: 'Naik Motor Merah', anim: 'Ride_Motorcycle', group: moto, wheels: mWheels, seatOffset: new THREE.Vector3(0, 0.18, -0.05), speed: 0, maxSpeed: 13.0, turnSpeed: 2.8 });
-
-    // 3. Cute Cartoon Horse grazing beside the front-west yard path
-    const horse = new THREE.Group();
-    horse.position.set(-4.6, 0, 10.2); horse.rotation.y = Math.PI * 0.65;
-    const coat = makeMat(0x92400e, 0.85);
-    const mane = makeMat(0x451a03, 0.9);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.55, 1.32), coat); body.position.set(0, 0.85, 0); body.castShadow = true;
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.62, 0.32), coat); neck.position.set(0, 1.24, 0.56); neck.rotation.x = 0.35; neck.castShadow = true;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.55), coat); head.position.set(0, 1.48, 0.82); head.rotation.x = 0.2; head.castShadow = true;
-    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.5), makeMat(0x7c2d12, 0.7)); saddle.position.set(0, 1.14, 0);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.14), mane); tail.position.set(0, 0.82, -0.72); tail.rotation.x = -0.3;
-    const horseLegs = [];
-    for (const [lx, lz] of [[-0.2, 0.46], [0.2, 0.46], [-0.2, -0.46], [0.2, -0.46]]) {
-      const lg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.65, 0.16), coat);
-      lg.position.set(lx, 0.33, lz); lg.castShadow = true; horse.add(lg); horseLegs.push(lg);
-    }
-    horse.add(body, neck, head, saddle, tail);
-    this.group.add(horse);
-    this.vehicles.push({ id: 'horse', label: 'Naik Kuda', anim: 'Ride_Horse', group: horse, wheels: [], horseLegs, seatOffset: new THREE.Vector3(0, 0.56, 0.02), speed: 0, maxSpeed: 9.5, turnSpeed: 2.6 });
+    // White Horse Mount is now loaded from Draco GLB (/models/animal/white_horse_animated.glb) via HorseMount in main.js!
   }
 
   buildWatchtower() {
@@ -1040,7 +1036,7 @@ export class StikmanWorld {
       {
         id: 'pack_pistol', kind: 'ammo', ammoKey: 'pistol', amount: 12,
         label: 'Ambil 🔹 Pack Amunisi Pistol (+12)',
-        url: '/models/waepon/pack/shotgun_pack.glb',
+        url: '/models/waepon/pack/pistol_pack.glb',
         pos: new THREE.Vector3(7.4, 0, 4.5),
         targetSize: 0.50, floatY: 0.34, tiltZ: 0.0, color: 0x38bdf8, respawnSec: 15,
       },

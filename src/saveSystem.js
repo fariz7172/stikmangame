@@ -39,6 +39,8 @@ export function buildSavePayload({
       expToNext: rpg.expToNext,
       maxHp: rpg.maxHp,
       hp: rpg.hp,
+      maxMp: rpg.maxMp,
+      mp: rpg.mp,
       skillPoints: rpg.skillPoints,
       kills: rpg.kills,
     },
@@ -47,6 +49,7 @@ export function buildSavePayload({
       ammo: { ...inventory.ammo },
       ammoMax: { ...inventory.ammoMax },
       materials: { ...inventory.materials },
+      potions: { ...inventory.potions },
     },
     skillTree: {
       levels: { ...skillTree.levels },
@@ -103,6 +106,9 @@ export function applyLoadedState(data, { rpg, skillTree, inventory, stats }) {
     rpg.expToNext = Math.max(1, Number(data.rpg.expToNext) || 100);
     rpg.maxHp = Math.max(100, Number(data.rpg.maxHp) || 100);
     rpg.hp = Math.max(1, Math.min(rpg.maxHp, Number(data.rpg.hp) || rpg.maxHp));
+    const defaultMaxMp = 60 + (rpg.level - 1) * 10;
+    rpg.maxMp = Math.max(defaultMaxMp, Number(data.rpg.maxMp) || defaultMaxMp);
+    rpg.mp = data.rpg.mp === undefined ? rpg.maxMp : Math.max(0, Math.min(rpg.maxMp, Number(data.rpg.mp) || 0));
     rpg.skillPoints = Math.max(0, Number(data.rpg.skillPoints) || 0);
     rpg.kills = Math.max(0, Number(data.rpg.kills) || 0);
     rpg.isDown = false;
@@ -140,6 +146,12 @@ export function applyLoadedState(data, { rpg, skillTree, inventory, stats }) {
       for (const id of Object.keys(inventory.materials)) {
         const v = Number(data.inventory.materials[id]);
         if (Number.isFinite(v) && v >= 0) inventory.materials[id] = v;
+      }
+    }
+    if (data.inventory.potions) {
+      for (const id of Object.keys(inventory.potions)) {
+        const v = Number(data.inventory.potions[id]);
+        if (Number.isFinite(v) && v >= 0) inventory.potions[id] = v;
       }
     }
   }

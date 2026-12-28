@@ -3,13 +3,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { StikmanCharacter, disposeCharacterAssetCache } from './character.js';
 import { StikmanWorld } from './world.js';
 import { SavanaWorld } from './savanaWorld.js';
-import { renderSavanaMaps, getSavanaLandmarks } from './savanaMap.js';
+import { renderSavanaMaps, getSavanaLandmarks, canvasToWorldCoord } from './savanaMap.js';
 import { HouseInteriorScene } from './houseInterior.js';
 import { MultiplayerClient } from './multiplayer.js';
-import { InventorySystem, WEAPON_META, AMMO_META } from './inventory.js';
-import { PlayerProgression } from './rpg.js';
+import { InventorySystem, WEAPON_META, AMMO_META, POTION_META } from './inventory.js';
+import { PlayerProgression, SKILL_MP_COST } from './rpg.js';
 import { SkillTreeSystem, SKILL_BRANCHES, SKILL_DEFS } from './skillTree.js';
-import { GoblinEnemyManager, SAVANA_GOBLIN_ZONES } from './enemies.js';
+import { GoblinEnemyManager, SAVANA_GOBLIN_ZONES, SAVANA_SLIME_ZONES } from './enemies.js';
+import { HorseMount } from './horse.js';
 import { sfx } from './audio.js';
 import {
   buildSavePayload,
@@ -120,8 +121,27 @@ const ui = {
   playerAtkBadge: document.getElementById('player-atk-badge'),
   playerHpFill: document.getElementById('player-hp-fill'),
   playerHpText: document.getElementById('player-hp-text'),
+  playerMpFill: document.getElementById('player-mp-fill'),
+  playerMpText: document.getElementById('player-mp-text'),
   playerExpFill: document.getElementById('player-exp-fill'),
   playerExpText: document.getElementById('player-exp-text'),
+  btnPotionHp: document.getElementById('btn-potion-hp'),
+  btnPotionMp: document.getElementById('btn-potion-mp'),
+  potHpCount: document.getElementById('pot-hp-count'),
+  potMpCount: document.getElementById('pot-mp-count'),
+  invPotionsGrid: document.getElementById('inv-potions-grid'),
+  invSlotGrid: document.getElementById('inv-slot-grid'),
+  invSlotSummary: document.getElementById('inv-slot-summary'),
+  invQuickbar: document.getElementById('inv-quickbar'),
+  invInspectPanel: document.getElementById('inv-inspect-panel'),
+  invSearchInput: document.getElementById('inv-search-input'),
+  btnInvSort: document.getElementById('btn-inv-sort'),
+  invStatHp: document.getElementById('inv-stat-hp'),
+  invStatMp: document.getElementById('inv-stat-mp'),
+  invStatSlots: document.getElementById('inv-stat-slots'),
+  invWeaponsCount: document.getElementById('inv-weapons-count'),
+  invPotionsCount: document.getElementById('inv-potions-count'),
+  invTabs: document.getElementById('inv-tabs'),
   btnSpPill: document.getElementById('btn-sp-pill'),
   btnQuickHeal: document.getElementById('btn-quick-heal'),
   btnSkillTree: document.getElementById('btn-skill-tree'),
@@ -159,6 +179,7 @@ const ui = {
   btnCloseHelp: document.getElementById('btn-close-help'),
   helpModal: document.getElementById('help-modal'),
   btnMap: document.getElementById('btn-map'),
+  btnSummonHorse: document.getElementById('btn-summon-horse'),
   savanaMinimap: document.getElementById('savana-minimap'),
   savanaMinimapCanvas: document.getElementById('savana-minimap-canvas'),
   minimapBiomeLabel: document.getElementById('minimap-biome-label'),
@@ -182,6 +203,9 @@ const skillTree = new SkillTreeSystem();
 // Safe-zone switch: Pekarangan Rumah Heru stays peaceful (no Goblins spawned here during starter phase!)
 const ENABLE_HOME_YARD_GOBLINS = false;
 let enemyManager = null;
+let playerHorse = null;
+let slimeSlowTimer = 0;
+let waterToastCooldown = 0;
 let vignetteTimer = null;
 const stats = { score: 0, wood: 0, crop: 0, targets: 0 };
 
@@ -189,12 +213,16 @@ let _lastRpgSig = '';
 function syncRpgUI(force = false) {
   if (!ui.playerHpFill) return;
   const hpCur = Math.ceil(rpg.hp);
+  const mpCur = Math.floor(rpg.mp);
+  const hpPotTotal = inventory.getTotalPotions('hp');
+  const mpPotTotal = inventory.getTotalPotions('mp');
   const canEat = !rpg.isDown && rpg.hp < rpg.maxHp - 0.5 && inventory.materials.crop > 0;
-  const sig = `${rpg.level}|${hpCur}|${rpg.maxHp}|${rpg.exp}|${rpg.expToNext}|${rpg.kills}|${rpg.skillPoints}|${canEat ? 1 : 0}`;
+  const sig = `${rpg.level}|${hpCur}|${rpg.maxHp}|${mpCur}|${rpg.maxMp}|${rpg.exp}|${rpg.expToNext}|${rpg.kills}|${rpg.skillPoints}|${hpPotTotal}|${mpPotTotal}|${canEat ? 1 : 0}`;
   if (!force && sig === _lastRpgSig) return;
   _lastRpgSig = sig;
 
   const hpPct = Math.max(0, Math.min(100, (rpg.hp / Math.max(1, rpg.maxHp)) * 100));
+  const mpPct = Math.max(0, Math.min(100, (rpg.mp / Math.max(1, rpg.maxMp)) * 100));
   const expPct = Math.max(0, Math.min(100, (rpg.exp / Math.max(1, rpg.expToNext)) * 100));
 
   if (ui.playerLvBadge) ui.playerLvBadge.textContent = `Lv. ${rpg.level}`;
@@ -203,6 +231,12 @@ function syncRpgUI(force = false) {
   ui.playerHpFill.classList.toggle('low', hpPct <= 28);
   ui.playerHpFill.classList.toggle('mid', hpPct > 28 && hpPct <= 58);
   ui.playerHpText.textContent = `${hpCur}/${rpg.maxHp}`;
+  if (ui.playerMpFill) ui.playerMpFill.style.width = `${mpPct.toFixed(1)}%`;
+  if (ui.playerMpText) ui.playerMpText.textContent = `${mpCur}/${rpg.maxMp}`;
+  if (ui.potHpCount) ui.potHpCount.textContent = String(hpPotTotal);
+  if (ui.potMpCount) ui.potMpCount.textContent = String(mpPotTotal);
+  if (ui.btnPotionHp) ui.btnPotionHp.classList.toggle('empty', hpPotTotal <= 0);
+  if (ui.btnPotionMp) ui.btnPotionMp.classList.toggle('empty', mpPotTotal <= 0);
   ui.playerExpFill.style.width = `${expPct.toFixed(1)}%`;
   ui.playerExpText.textContent = `${rpg.exp}/${rpg.expToNext}`;
   if (ui.statKills) ui.statKills.textContent = String(rpg.kills);
@@ -408,7 +442,8 @@ function refreshSavanaMaps(forceFull = false) {
   });
   if (isFullOpen && ui.mapCoordText) {
     const p = activeChar.root.position;
-    ui.mapCoordText.textContent = `Posisi: X ${Math.round(p.x)}, Z ${Math.round(p.z)} • Panah biru = kamu • Titik merah = Goblin`;
+    const hoverStr = mapHoverCoord ? ` • Kursor: X ${mapHoverCoord.x}, Z ${mapHoverCoord.z}` : '';
+    ui.mapCoordText.textContent = `Posisi: X ${Math.round(p.x)}, Y ${Math.round(p.y)}, Z ${Math.round(p.z)}${hoverStr}`;
   }
 }
 
@@ -433,6 +468,65 @@ function flashDamageVignette() {
   ui.damageVignette.classList.add('flash');
   if (vignetteTimer) clearTimeout(vignetteTimer);
   vignetteTimer = setTimeout(() => ui.damageVignette.classList.remove('flash'), 240);
+}
+
+function usePotionById(potionId) {
+  if (rpg.isDown) return;
+  const meta = POTION_META[potionId];
+  if (!meta) return;
+  if (meta.kind === 'hp' && rpg.hp >= rpg.maxHp - 0.5) {
+    showToast('💚 HP sudah penuh!');
+    return;
+  }
+  if (meta.kind === 'mp' && rpg.mp >= rpg.maxMp - 0.5) {
+    showToast('💙 MP sudah penuh!');
+    return;
+  }
+  const res = inventory.usePotion(potionId);
+  if (!res.ok) {
+    showToast(`${meta.icon} ${meta.name} habis!`, 'hot');
+    return;
+  }
+  const envFx = getOutdoorEnv();
+  if (meta.kind === 'hp') {
+    const gained = rpg.heal(meta.amount);
+    sfx.heal();
+    if (activeChar) {
+      spawnFloatingText(activeChar.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), `+${gained} HP`, 'heal');
+      if (envFx) envFx.spawnParticles(activeChar.root.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0x4ade80, 14, 3.2, 0.08);
+    }
+    showToast(`🧪 ${meta.name}! Pulih +${gained} HP (sisa ${res.remaining})`, 'good');
+  } else {
+    const gained = rpg.restoreMp(meta.amount);
+    sfx.skillUnlock();
+    if (activeChar) {
+      spawnFloatingText(activeChar.root.position.clone().add(new THREE.Vector3(0, 1.35, 0)), `+${gained} MP`, 'exp');
+      if (envFx) envFx.spawnParticles(activeChar.root.position.clone().add(new THREE.Vector3(0, 0.7, 0)), 0x38bdf8, 14, 3.2, 0.08);
+    }
+    showToast(`💧 ${meta.name}! Pulih +${gained} MP (sisa ${res.remaining})`, 'good');
+  }
+  syncRpgUI(true);
+  renderInventoryUI();
+  persistSave();
+}
+
+function useQuickPotion(kind) {
+  if (rpg.isDown) return;
+  const best = inventory.getBestAvailablePotion(kind);
+  if (best) {
+    usePotionById(best.id);
+    return;
+  }
+  if (kind === 'hp' && inventory.materials.crop > 0) {
+    useCropHeal();
+    return;
+  }
+  showToast(
+    kind === 'hp'
+      ? '🧪 HP Potion habis! Kalahkan Goblin/Slime untuk drop potion.'
+      : '💧 MP Potion habis! Kalahkan Goblin/Slime untuk drop potion.',
+    'hot'
+  );
 }
 
 function useCropHeal() {
@@ -492,16 +586,30 @@ function handleEnemyDamage(enemy, weaponId, isFinisher, hitWorldPos, knockDir, e
 
     let lootMsg = '';
     if (res.dropLoot) {
+      const parts = [];
       if (res.dropLoot.ammoKey) {
         const aRes = inventory.pickupAmmo(res.dropLoot.ammoKey, res.dropLoot.amount);
         if (aRes.ok) {
-          lootMsg = ` • Loot: ${res.dropLoot.label}`;
+          parts.push(`+${aRes.added} Peluru ${res.dropLoot.ammoKey.toUpperCase()}`);
           syncBowArrowVisuals();
         }
-      } else if (res.dropLoot.material === 'wood') {
-        inventory.materials.wood += res.dropLoot.amount;
-        lootMsg = ` • Loot: ${res.dropLoot.label}`;
       }
+      if (res.dropLoot.potionId) {
+        const pRes = inventory.addPotion(res.dropLoot.potionId, res.dropLoot.amount || 1);
+        if (pRes.ok) parts.push(`${pRes.meta.icon} +${pRes.added} ${pRes.meta.name}`);
+      }
+      if (Array.isArray(res.dropLoot.potions)) {
+        for (const pd of res.dropLoot.potions) {
+          const pRes = inventory.addPotion(pd.id, pd.amount || 1);
+          if (pRes.ok) parts.push(`${pRes.meta.icon} +${pRes.added} ${pRes.meta.name}`);
+        }
+      }
+      if (res.dropLoot.material === 'wood') {
+        inventory.materials.wood += res.dropLoot.amount;
+        parts.push(res.dropLoot.label);
+      }
+      if (parts.length > 0) lootMsg = ` • Loot: ${parts.join(', ')}`;
+      syncRpgUI(true);
       renderInventoryUI();
     }
 
@@ -585,7 +693,7 @@ function mountSavanaEnemies() {
   if (enemyManager) enemyManager.dispose();
   if (!savana) return;
   enemyManager = new GoblinEnemyManager(scene, ui.worldOverlay, {
-    spawnZones: SAVANA_GOBLIN_ZONES,
+    spawnZones: [...SAVANA_GOBLIN_ZONES, ...SAVANA_SLIME_ZONES],
     isSavana: true,
     maxBound: 590,
     leashRange: 28,
@@ -651,7 +759,7 @@ function syncCompanionVisibility() {
 
 const waitMs = (ms) => new Promise((res) => setTimeout(res, ms));
 
-async function enterHouseHeru() {
+async function enterHouseHeru(instantRestore = false) {
   if (sceneTransitioning || currentScene !== 'island' || !world || !activeChar) return;
   sceneTransitioning = true;
   exitVehicleIfAny();
@@ -663,23 +771,25 @@ async function enterHouseHeru() {
 
   // 1. Swing 3D oak Front_Door open + walk character smoothly into the glowing doorway!
   resetCombatState();
-  sfx.doorOpen();
-  world.setHouseDoorOpen(true);
-  const doorPt = world.house.doorWorldPos.clone();
-  activeChar.facingAngle = Math.atan2(
-    doorPt.x - activeChar.root.position.x,
-    doorPt.z - activeChar.root.position.z
-  );
-  activeChar.root.rotation.y = activeChar.facingAngle;
-  activeChar.play('Walk', { loop: true, fade: 0.1 });
-  transitionWalkTarget = doorPt;
-  await waitMs(650);
+  if (!instantRestore) {
+    sfx.doorOpen();
+    world.setHouseDoorOpen(true);
+    const doorPt = world.house.doorWorldPos.clone();
+    activeChar.facingAngle = Math.atan2(
+      doorPt.x - activeChar.root.position.x,
+      doorPt.z - activeChar.root.position.z
+    );
+    activeChar.root.rotation.y = activeChar.facingAngle;
+    activeChar.play('Walk', { loop: true, fade: 0.1 });
+    transitionWalkTarget = doorPt;
+    await waitMs(650);
 
-  // 2. Smooth cinematic fade to black
-  ui.sceneFadeLabel.textContent = '🏠 Memasuki Rumah Heru...';
-  ui.sceneFade.classList.add('active');
-  await waitMs(420);
-  transitionWalkTarget = null;
+    // 2. Smooth cinematic fade to black
+    ui.sceneFadeLabel.textContent = '🏠 Memasuki Rumah Heru...';
+    ui.sceneFade.classList.add('active');
+    await waitMs(420);
+    transitionWalkTarget = null;
+  }
 
   // 3. TRUE VRAM CLEANUP: dispose exterior island, Goblin enemies & cloned exterior NPCs!
   unmountIslandEnemies();
@@ -696,7 +806,7 @@ async function enterHouseHeru() {
   scene.fog = null;
   sun.intensity = 0.28;
   hemi.intensity = 0.72;
-  lastWeaponBeforeHouse = currentWeapon;
+  if (!instantRestore) lastWeaponBeforeHouse = currentWeapon;
   setWeapon('none', true);
 
   activeChar.root.position.copy(interior.spawnPos);
@@ -711,18 +821,22 @@ async function enterHouseHeru() {
   camState.targetPos.copy(activeChar.root.position).add(new THREE.Vector3(0, 0.85, 0));
 
   if (ui.sceneBadge) ui.sceneBadge.textContent = '🏠 Rumah Heru';
+  if (playerHorse) playerHorse.hide();
   syncSavanaMapVisibility();
   if (mp) {
     mp.setRoom('house_heru');
     mp.sendState(activeChar, currentWeapon);
   }
-  sfx.doorClose();
-
-  await waitMs(180);
+  if (!instantRestore) {
+    sfx.doorClose();
+    await waitMs(180);
+  }
   ui.sceneFade.classList.remove('active');
   sceneTransitioning = false;
   persistSave();
-  showToast('🏠 Selamat datang di dalam Rumah Heru! (Memori Pulau telah dibersihkan)', 'gold');
+  if (!instantRestore) {
+    showToast('🏠 Selamat datang di dalam Rumah Heru! (Memori Pulau telah dibersihkan)', 'gold');
+  }
 }
 
 async function exitHouseHeru() {
@@ -787,6 +901,9 @@ async function exitHouseHeru() {
   camState.targetPos.copy(activeChar.root.position).add(new THREE.Vector3(0, 0.85, 0));
 
   if (ui.sceneBadge) ui.sceneBadge.textContent = '🏡 Pekarangan Heru';
+  if (playerHorse && playerHorse.ready) {
+    playerHorse.placeAt(-4.6, 0, 10.2, Math.PI * 0.65);
+  }
   syncSavanaMapVisibility();
   if (mp) {
     mp.setRoom('island');
@@ -901,6 +1018,7 @@ async function enterSavanaFromIsland(instantRestore = false) {
 
   if (ui.sceneBadge) ui.sceneBadge.textContent = '🌾 Padang Savana';
   if (ui.minimapBiomeLabel) ui.minimapBiomeLabel.textContent = '🌾 Padang Savana';
+  if (playerHorse) playerHorse.hide();
   syncSavanaMapVisibility();
   refreshSavanaMaps(false);
   if (mp) {
@@ -995,6 +1113,9 @@ async function exitSavanaToIsland() {
   camState.targetPos.copy(activeChar.root.position).add(new THREE.Vector3(0, 0.85, 0));
 
   if (ui.sceneBadge) ui.sceneBadge.textContent = '🏡 Pekarangan Heru';
+  if (playerHorse && playerHorse.ready) {
+    playerHorse.placeAt(-4.6, 0, 10.2, Math.PI * 0.65);
+  }
   syncSavanaMapVisibility();
   if (mp) {
     mp.setRoom('island');
@@ -1197,8 +1318,17 @@ async function initCharacters() {
   populateAnimDrawer();
   mountIslandEnemies();
 
+  // Initialize White Horse Mount (Draco + WebP + 6 animations) grazing in Rumah Heru yard!
+  playerHorse = new HorseMount(scene);
+  playerHorse.load().then(() => {
+    if (currentScene === 'island') {
+      playerHorse.placeAt(-4.6, 0, 10.2, Math.PI * 0.65);
+    }
+  }).catch((err) => console.warn('Gagal memuat Kuda Putih:', err));
+
   // Restore saved progress from localStorage if available!
   const saved = loadFromLocalStorage();
+  const hasLoadedSave = !!saved;
   if (saved) {
     applyLoadedState(saved, { rpg, skillTree, inventory, stats });
     lastWeaponBeforeHouse = saved.lastWeaponBeforeHouse || 'none';
@@ -1225,6 +1355,17 @@ async function initCharacters() {
         sun.target.position.copy(activeChar.root.position);
         sun.position.copy(activeChar.root.position).add(new THREE.Vector3(55, 92, 48));
         refreshSavanaMaps(false);
+      }
+    } else if (saved.sceneName === 'house_heru') {
+      await enterHouseHeru(true);
+      if (interior && saved.pos) {
+        const hx = Number(saved.pos.x) || interior.spawnPos.x;
+        const hz = Number(saved.pos.z) || interior.spawnPos.z;
+        activeChar.root.position.set(hx, 0, hz);
+        interior.clampPosition(activeChar.root.position);
+        activeChar.facingAngle = Number(saved.yaw) || interior.spawnRotY;
+        activeChar.root.rotation.y = activeChar.facingAngle;
+        camState.targetPos.copy(activeChar.root.position).add(new THREE.Vector3(0, 0.85, 0));
       }
     } else if (saved.sceneName === 'island' && saved.pos && world) {
       let ix = Number(saved.pos.x) || -1.4;
@@ -1257,11 +1398,15 @@ async function initCharacters() {
       syncCompanionVisibility();
     },
     onWelcome(myState) {
-      // Auto-select assigned default character (Player 1 = Heru, Player 2 = Kapten Iqbal) & spawn position!
-      setActiveCharacter(myState.char, true);
-      activeChar.root.position.set(myState.x, myState.y, myState.z);
-      activeChar.facingAngle = myState.ry;
-      activeChar.root.rotation.y = myState.ry;
+      if (!hasLoadedSave) {
+        // Fresh session: auto-select assigned default character (Player 1 = Heru, Player 2 = Kapten Iqbal) & spawn!
+        setActiveCharacter(myState.char, true);
+        activeChar.root.position.set(myState.x, myState.y, myState.z);
+        activeChar.facingAngle = myState.ry;
+        activeChar.root.rotation.y = myState.ry;
+      }
+      mp.setRoom(currentScene);
+      mp.sendState(activeChar, currentWeapon);
       syncCompanionVisibility();
       if (mp.onlineCount > 1) {
         showToast(`🟢 Terhubung sebagai ${myState.name} (${activeChar.displayName}) • ${mp.onlineCount} pemain online!`, 'gold');
@@ -1278,7 +1423,9 @@ async function initCharacters() {
       appendChatLine('Sistem', `${remoteName} meninggalkan pulau.`);
     },
     onRemoteAction(msg) {
-      if (msg.action === 'shoot' && world && msg.payload.origin && msg.payload.dir) {
+      if (msg.room && msg.room !== currentScene) return;
+      const env = getOutdoorEnv();
+      if (msg.action === 'shoot' && env && currentScene !== 'house_heru' && msg.payload.origin && msg.payload.dir) {
         const orig = new THREE.Vector3(...msg.payload.origin);
         const dir = new THREE.Vector3(...msg.payload.dir);
         const w = msg.payload.weapon || 'pistol';
@@ -1286,9 +1433,9 @@ async function initCharacters() {
         else if (w === 'ak43') sfx.ak43();
         else if (w === 'bow') sfx.bow();
         else sfx.pistol();
-        world.spawnProjectile(orig, dir, w, () => sfx.targetHit(), () => sfx.punch(), null);
-        world.spawnMuzzleFlash(orig, dir, w);
-        world.spawnParticles(orig, 0xfef08a, w === 'shotgun' ? 8 : 4, 2.2, 0.06, 2);
+        env.spawnProjectile(orig, dir, w, () => sfx.targetHit(), () => sfx.punch(), null);
+        env.spawnMuzzleFlash(orig, dir, w);
+        env.spawnParticles(orig, 0xfef08a, w === 'shotgun' ? 8 : 4, 2.2, 0.06, 2);
       } else if (msg.action === 'anim' && msg.payload.suffix) {
         playSoundForAnim(msg.payload.suffix);
       }
@@ -1303,7 +1450,9 @@ async function initCharacters() {
   setTimeout(() => {
     ui.loadingScreen.classList.add('fade-out');
     setTimeout(() => ui.loadingScreen.classList.add('hidden'), 500);
-    showToast('🏡 Selamat datang di Pekarangan Rumah Heru! Ambil senjata di kanopi kanan (E) atau masuk rumah!', 'gold');
+    if (!hasLoadedSave) {
+      showToast('🏡 Selamat datang di Pekarangan Rumah Heru! Ambil senjata di kanopi kanan (E) atau masuk rumah!', 'gold');
+    }
   }, 260);
   syncBowArrowVisuals();
   renderInventoryUI();
@@ -1442,116 +1591,322 @@ function renderWeaponHotbar() {
   row.appendChild(bagBtn);
 }
 
+let invActiveTab = 'all';
+let invSearchQuery = '';
+let invSortMode = 'category'; // category | qty | name
+let invSelectedKey = null;
+
+function buildInventoryEntries() {
+  const entries = [];
+  // 1. Owned Weapons
+  for (const id of inventory.getOwnedWeaponIds()) {
+    const meta = WEAPON_META[id];
+    const w = inventory.weapons[id];
+    const isSword = id === 'sword';
+    const isBroken = isSword && w.durability <= 0;
+    const isEq = currentWeapon === id;
+    const pct = isSword
+      ? Math.round((w.durability / Math.max(1, w.maxDurability)) * 100)
+      : meta.directAmmo
+        ? Math.round((inventory.ammo[meta.ammoKey] / Math.max(1, inventory.getAmmoMax(meta.ammoKey))) * 100)
+        : Math.round((w.mag / Math.max(1, w.maxMag)) * 100);
+    const barColor = isSword ? getDurabilityColor(pct / 100) : (meta.directAmmo ? '#34d399' : '#38bdf8');
+    entries.push({
+      key: `weapon:${id}`,
+      tab: 'weapons',
+      kind: 'weapon',
+      id,
+      icon: meta.icon,
+      name: meta.name,
+      rarity: isEq ? 'legend' : (id === 'ak43' || id === 'shotgun' ? 'rare' : 'uncommon'),
+      rarityLabel: isBroken ? 'RUSAK' : (isEq ? 'DIPAKAI' : (meta.category === 'melee' ? 'MELEE' : 'RANGED')),
+      qtyText: isSword ? '' : (meta.directAmmo ? `×${inventory.ammo[meta.ammoKey]}` : `${w.mag}/${w.maxMag}`),
+      qtyNum: isSword ? w.durability : (meta.directAmmo ? inventory.ammo[meta.ammoKey] : w.mag + inventory.ammo[meta.ammoKey]),
+      hotkey: meta.hotkey,
+      equipped: isEq,
+      broken: isBroken,
+      barPct: pct,
+      barColor,
+      catLabel: isSword ? 'Senjata Jarak Dekat' : 'Senjata Jarak Jauh',
+      desc: meta.desc,
+      stats: isSword
+        ? [
+            ['Durability', `${w.durability} / ${w.maxDurability}`],
+            ['Shortcut', `[${meta.hotkey}]`],
+            ['Perbaikan', '1 Kayu 🪵'],
+          ]
+        : meta.directAmmo
+          ? [
+              ['Anak Panah', `${inventory.ammo[meta.ammoKey]} / ${inventory.getAmmoMax(meta.ammoKey)}`],
+              ['Shortcut', `[${meta.hotkey}]`],
+            ]
+          : [
+              ['Magasin', `${w.mag} / ${w.maxMag}`],
+              ['Cadangan', `${inventory.ammo[meta.ammoKey]} / ${inventory.getAmmoMax(meta.ammoKey)}`],
+              ['Shortcut', `[${meta.hotkey}] • [R] Reload`],
+            ],
+    });
+  }
+
+  // 2. Owned-only graded potions (MID & HIGH appear ONLY once obtained!)
+  for (const meta of inventory.getOwnedPotions()) {
+    const qty = inventory.potions[meta.id] || 0;
+    const rarity = meta.grade === 'HIGH' ? 'legend' : meta.grade === 'MID' ? 'epic' : (meta.kind === 'hp' ? 'uncommon' : 'rare');
+    entries.push({
+      key: `potion:${meta.id}`,
+      tab: 'potions',
+      kind: 'potion',
+      id: meta.id,
+      icon: meta.icon,
+      name: meta.name,
+      rarity,
+      rarityLabel: `GRADE ${meta.grade}`,
+      qtyText: `×${qty}`,
+      qtyNum: qty,
+      hotkey: meta.kind === 'hp' ? 'H' : 'J',
+      equipped: false,
+      broken: false,
+      catLabel: meta.kind === 'hp' ? 'Ramuan Pemulih HP' : 'Ramuan Pemulih MP',
+      desc: `Memulihkan +${meta.amount} ${meta.kind.toUpperCase()} secara instan. Grade lebih tinggi akan terbuka & ditemukan di area selanjutnya.`,
+      stats: [
+        ['Pemulihan', `+${meta.amount} ${meta.kind.toUpperCase()}`],
+        ['Grade', meta.grade],
+        ['Stok', `${qty} / ${meta.max}`],
+        ['Shortcut', meta.kind === 'hp' ? '[H]' : '[J]'],
+      ],
+    });
+  }
+
+  // 3. Ammo stacks (only shown if > 0)
+  for (const [k, meta] of Object.entries(AMMO_META)) {
+    const qty = inventory.ammo[k] || 0;
+    if (qty <= 0) continue;
+    entries.push({
+      key: `ammo:${k}`,
+      tab: 'items',
+      kind: 'ammo',
+      id: k,
+      icon: meta.icon,
+      name: meta.name,
+      rarity: 'common',
+      rarityLabel: 'AMUNISI',
+      qtyText: `×${qty}`,
+      qtyNum: qty,
+      catLabel: 'Amunisi',
+      desc: `Amunisi untuk senjata ${k.toUpperCase()}. Ambil pack bercahaya di pulau atau kalahkan musuh untuk mengisi ulang.`,
+      stats: [
+        ['Jumlah', `${qty}`],
+        ['Kapasitas', `${inventory.getAmmoMax(k)}`],
+        ['Per Pack', `+${meta.packAmount}`],
+      ],
+    });
+  }
+
+  // 4. Materials (Wood & Crop)
+  if (inventory.materials.wood > 0) {
+    entries.push({
+      key: 'mat:wood',
+      tab: 'items',
+      kind: 'material',
+      id: 'wood',
+      icon: '🪵',
+      name: 'Kayu',
+      rarity: 'common',
+      rarityLabel: 'BAHAN',
+      qtyText: `×${inventory.materials.wood}`,
+      qtyNum: inventory.materials.wood,
+      catLabel: 'Material Kerajinan',
+      desc: 'Didapat dengan menebang pohon di pekarangan (E). Digunakan untuk memperbaiki Long Sword.',
+      stats: [['Jumlah', `${inventory.materials.wood}`], ['Fungsi', 'Perbaiki Pedang']],
+    });
+  }
+  if (inventory.materials.crop > 0) {
+    entries.push({
+      key: 'mat:crop',
+      tab: 'items',
+      kind: 'crop',
+      id: 'crop',
+      icon: '🌾',
+      name: 'Hasil Panen',
+      rarity: 'uncommon',
+      rarityLabel: 'CONSUMABLE',
+      qtyText: `×${inventory.materials.crop}`,
+      qtyNum: inventory.materials.crop,
+      catLabel: 'Makanan Kebun',
+      desc: 'Gandum/berry segar dari kebun samping Rumah Heru. Dapat dimakan untuk memulihkan +35 HP.',
+      stats: [['Jumlah', `${inventory.materials.crop}`], ['Pemulihan', '+35 HP']],
+    });
+  }
+
+  return entries;
+}
+
 function renderInventoryModal() {
-  if (!ui.invWeaponsGrid || !ui.invItemsGrid) return;
-  const owned = inventory.getOwnedWeaponIds();
+  if (!ui.invSlotGrid || !ui.invInspectPanel) return;
 
-  if (owned.length === 0) {
-    ui.invWeaponsGrid.innerHTML = `<div class="inv-empty-box">🎒 Tas senjata masih kosong.<br/>Jalan ke lingkaran bercahaya di pulau (Pedang, Pistol, Shotgun, AK-43, Panah) lalu tekan <b>E</b> untuk mengambil senjata!</div>`;
-  } else {
-    ui.invWeaponsGrid.innerHTML = '';
-    for (const id of owned) {
-      const meta = WEAPON_META[id];
-      const w = inventory.weapons[id];
-      const isEq = currentWeapon === id;
-      const isSword = id === 'sword';
-      const isBroken = isSword && w.durability <= 0;
+  const allEntries = buildInventoryEntries();
+  const TOTAL_SLOTS = 24;
+  if (ui.invSlotSummary) ui.invSlotSummary.textContent = `${allEntries.length} / ${TOTAL_SLOTS} Slots`;
+  if (ui.invStatHp) ui.invStatHp.textContent = `❤️ ${Math.ceil(rpg.hp)}/${rpg.maxHp}`;
+  if (ui.invStatMp) ui.invStatMp.textContent = `💧 ${Math.floor(rpg.mp)}/${rpg.maxMp}`;
 
-      const card = document.createElement('div');
-      card.className = `inv-weapon-card${isEq ? ' equipped' : ''}${isBroken ? ' broken' : ''}`;
+  // Filter by tab & search
+  const q = invSearchQuery.trim().toLowerCase();
+  let filtered = allEntries.filter((it) => {
+    if (invActiveTab !== 'all' && it.tab !== invActiveTab) return false;
+    if (q && !it.name.toLowerCase().includes(q) && !it.catLabel.toLowerCase().includes(q)) return false;
+    return true;
+  });
 
-      let statusRowHtml = '';
-      if (isSword) {
-        const pct = Math.round((w.durability / w.maxDurability) * 100);
-        const col = getDurabilityColor(pct / 100);
-        statusRowHtml = `
-          <div class="inv-bar-row"><span>Durability</span><span style="color:${col}">${w.durability} / ${w.maxDurability} (${pct}%)</span></div>
-          <div class="inv-bar-track"><div class="inv-bar-fill" style="width:${pct}%;background:${col}"></div></div>
-        `;
-      } else if (meta.directAmmo) {
-        const cur = inventory.ammo[meta.ammoKey];
-        const mx = inventory.getAmmoMax(meta.ammoKey);
-        const pct = Math.round((cur / mx) * 100);
-        statusRowHtml = `
-          <div class="inv-bar-row"><span>Anak Panah</span><span>${cur} / ${mx}</span></div>
-          <div class="inv-bar-track"><div class="inv-bar-fill" style="width:${pct}%;background:#34d399"></div></div>
-        `;
-      } else {
-        const res = inventory.ammo[meta.ammoKey];
-        const pct = Math.round((w.mag / w.maxMag) * 100);
-        statusRowHtml = `
-          <div class="inv-bar-row"><span>Mag / Cadangan</span><span>${w.mag}/${w.maxMag} • +${res}</span></div>
-          <div class="inv-bar-track"><div class="inv-bar-fill" style="width:${pct}%;background:#38bdf8"></div></div>
-        `;
-      }
+  if (invSortMode === 'qty') filtered.sort((a, b) => b.qtyNum - a.qtyNum);
+  else if (invSortMode === 'name') filtered.sort((a, b) => a.name.localeCompare(b.name));
 
-      const tagHtml = isBroken
-        ? `<span class="inv-w-tag broken">RUSAK</span>`
-        : isEq
-          ? `<span class="inv-w-tag">DIPAKAI</span>`
-          : `<span class="inv-w-tag" style="background:rgba(255,255,255,0.1);color:#cbd5e1">${meta.hotkey}</span>`;
+  // Ensure a valid item stays selected for the right Inspection panel
+  if (!filtered.some((e) => e.key === invSelectedKey)) {
+    invSelectedKey = filtered[0]?.key || null;
+  }
 
-      card.innerHTML = `
-        <div class="inv-w-top">
-          <div class="inv-w-ico">${meta.icon}</div>
-          <div class="inv-w-info">
-            <div class="inv-w-name">${meta.name}</div>
-            <div class="inv-w-type">${isSword ? 'Melee • Durability' : 'Ranged • Amunisi'}</div>
-          </div>
-          ${tagHtml}
-        </div>
-        ${statusRowHtml}
-        <div class="inv-w-actions"></div>
+  // Render 6×4 square beveled slot grid
+  ui.invSlotGrid.innerHTML = '';
+  for (let i = 0; i < TOTAL_SLOTS; i++) {
+    const it = filtered[i];
+    if (it) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rpg-slot filled rarity-${it.rarity}${it.key === invSelectedKey ? ' selected' : ''}${it.broken ? ' broken' : ''}`;
+      btn.title = `${it.name} (${it.rarityLabel})`;
+      btn.innerHTML = `
+        ${it.equipped ? '<span class="rpg-slot-eq">EQ</span>' : ''}
+        ${it.hotkey ? `<span class="rpg-slot-key">${it.hotkey}</span>` : ''}
+        <span class="rpg-slot-ico">${it.icon}</span>
+        ${it.qtyText ? `<span class="rpg-slot-qty">${it.qtyText}</span>` : ''}
+        ${typeof it.barPct === 'number' ? `<span class="rpg-slot-dur"><i style="width:${Math.max(0, Math.min(100, it.barPct))}%;background:${it.barColor}"></i></span>` : ''}
       `;
-
-      const actionsEl = card.querySelector('.inv-w-actions');
-      const eqBtn = document.createElement('button');
-      eqBtn.className = 'inv-btn';
-      eqBtn.textContent = isEq ? 'Lepas' : 'Pakai';
-      eqBtn.disabled = isBroken;
-      eqBtn.addEventListener('click', () => {
-        setWeapon(isEq ? 'none' : id);
+      btn.addEventListener('click', () => {
+        invSelectedKey = it.key;
         renderInventoryModal();
       });
-      actionsEl.appendChild(eqBtn);
-
-      if (isSword && w.durability < w.maxDurability) {
-        const repBtn = document.createElement('button');
-        repBtn.className = 'inv-btn repair';
-        repBtn.textContent = `🛠️ Perbaiki (1 🪵)`;
-        repBtn.disabled = inventory.materials.wood < 1;
-        repBtn.addEventListener('click', () => {
-          const r = inventory.repairSword();
-          showToast(r.message, r.ok ? 'gold' : 'hot');
-          if (r.ok) {
-            sfx.harvest();
-            syncStatsUI();
-            renderInventoryUI();
-          }
-        });
-        actionsEl.appendChild(repBtn);
-      }
-
-      ui.invWeaponsGrid.appendChild(card);
+      ui.invSlotGrid.appendChild(btn);
+    } else if (i === filtered.length && (invActiveTab === 'all' || invActiveTab === 'potions')) {
+      // One subtle reserved Defense Skill Tree potion slot preview!
+      const lock = document.createElement('div');
+      lock.className = 'rpg-slot defense-lock';
+      lock.title = 'Slot Potion tambahan untuk Grade Medium & High — akan dibuka lewat Skill Tree Defense!';
+      lock.innerHTML = `<span>🛡️</span><small>DEF</small>`;
+      ui.invSlotGrid.appendChild(lock);
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'rpg-slot empty';
+      ui.invSlotGrid.appendChild(empty);
     }
   }
 
-  // Ammo & Materials section (6 clean items in 2 balanced rows of 3)
-  const cells = [
-    { ico: '🔹', lbl: 'Peluru Pistol',  qty: `${inventory.ammo.pistol}/${inventory.getAmmoMax('pistol')}`,   stock: inventory.ammo.pistol > 0 },
-    { ico: '🔸', lbl: 'Peluru Shotgun', qty: `${inventory.ammo.shotgun}/${inventory.getAmmoMax('shotgun')}`, stock: inventory.ammo.shotgun > 0 },
-    { ico: '🔥', lbl: 'Peluru AK-43',   qty: `${inventory.ammo.ak43}/${inventory.getAmmoMax('ak43')}`,       stock: inventory.ammo.ak43 > 0 },
-    { ico: '🏹', lbl: 'Anak Panah',     qty: `${inventory.ammo.bow}/${inventory.getAmmoMax('bow')}`,         stock: inventory.ammo.bow > 0 },
-    { ico: '🪵', lbl: 'Kayu',           qty: `${inventory.materials.wood}`,                                  stock: inventory.materials.wood > 0 },
-    { ico: '🌾', lbl: 'Hasil Panen',    qty: `${inventory.materials.crop}`,                                  stock: inventory.materials.crop > 0 },
-  ];
-  ui.invItemsGrid.innerHTML = cells.map((c) => `
-    <div class="inv-item-cell${c.stock ? ' has-stock' : ''}">
-      <span class="inv-item-ico">${c.ico}</span>
-      <span class="inv-item-qty">${c.qty}</span>
-      <span class="inv-item-lbl">${c.lbl}</span>
+  // Render Quickbar / Hotbar preview strip at bottom of backpack
+  if (ui.invQuickbar) {
+    const qbSlots = [
+      { key: '0', ico: '👊', active: currentWeapon === 'none', locked: false, action: () => setWeapon('none') },
+      { key: '1', ico: '⚔️', active: currentWeapon === 'sword', locked: !inventory.hasWeapon('sword'), action: () => setWeapon('sword') },
+      { key: '2', ico: '🔫', active: currentWeapon === 'pistol', locked: !inventory.hasWeapon('pistol'), action: () => setWeapon('pistol') },
+      { key: '3', ico: '💥', active: currentWeapon === 'shotgun', locked: !inventory.hasWeapon('shotgun'), action: () => setWeapon('shotgun') },
+      { key: '4', ico: '🔥', active: currentWeapon === 'ak43', locked: !inventory.hasWeapon('ak43'), action: () => setWeapon('ak43') },
+      { key: '5', ico: '🏹', active: currentWeapon === 'bow', locked: !inventory.hasWeapon('bow'), action: () => setWeapon('bow') },
+      { key: 'H', ico: '🧪', cnt: inventory.getTotalPotions('hp'), active: false, locked: inventory.getTotalPotions('hp') <= 0, action: () => useQuickPotion('hp') },
+      { key: 'J', ico: '💧', cnt: inventory.getTotalPotions('mp'), active: false, locked: inventory.getTotalPotions('mp') <= 0, action: () => useQuickPotion('mp') },
+    ];
+    ui.invQuickbar.innerHTML = '';
+    for (const s of qbSlots) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `rpg-qb-slot${s.active ? ' active' : ''}${s.locked ? ' locked' : ''}`;
+      b.innerHTML = `<span class="qb-key">${s.key}</span><span>${s.ico}</span>${s.cnt !== undefined ? `<span class="qb-cnt">×${s.cnt}</span>` : ''}`;
+      b.addEventListener('click', () => {
+        if (!s.locked) {
+          s.action();
+          renderInventoryModal();
+        }
+      });
+      ui.invQuickbar.appendChild(b);
+    }
+  }
+
+  // Render Right Panel: ITEM INSPECTION / DETAILS
+  const sel = filtered.find((e) => e.key === invSelectedKey);
+  if (!sel) {
+    ui.invInspectPanel.innerHTML = `<div class="rpg-ins-empty">🎒 Tas kosong di kategori ini.<br/><br/>Kalahkan musuh atau ambil item bercahaya di pulau (<b>E</b>).</div>`;
+    return;
+  }
+
+  ui.invInspectPanel.innerHTML = `
+    <h3 class="rpg-ins-name">${sel.name}</h3>
+    <div class="rpg-ins-rarity">${sel.rarityLabel}</div>
+    <div class="rpg-ins-showcase">${sel.icon}</div>
+    <div class="rpg-ins-cat">${sel.catLabel}</div>
+    <div class="rpg-ins-stats">
+      ${sel.stats.map(([k, v]) => `<div class="rpg-ins-stat-row"><span>${k}</span><strong>${v}</strong></div>`).join('')}
     </div>
-  `).join('');
+    <div class="rpg-ins-badge">${sel.rarityLabel}</div>
+    <p class="rpg-ins-desc">${sel.desc}</p>
+    <div class="rpg-ins-actions"></div>
+  `;
+
+  const acts = ui.invInspectPanel.querySelector('.rpg-ins-actions');
+  if (sel.kind === 'weapon') {
+    const eqBtn = document.createElement('button');
+    eqBtn.type = 'button';
+    eqBtn.className = `rpg-act-btn ${sel.equipped ? 'danger' : 'gold'}`;
+    eqBtn.textContent = sel.equipped ? 'LEPAS SENJATA' : 'PAKAI SENJATA';
+    eqBtn.disabled = sel.broken;
+    eqBtn.addEventListener('click', () => {
+      setWeapon(sel.equipped ? 'none' : sel.id);
+      renderInventoryModal();
+    });
+    acts.appendChild(eqBtn);
+
+    if (sel.id === 'sword' && inventory.weapons.sword.durability < inventory.weapons.sword.maxDurability) {
+      const repBtn = document.createElement('button');
+      repBtn.type = 'button';
+      repBtn.className = 'rpg-act-btn primary';
+      repBtn.textContent = '🛠️ PERBAIKI (1 KAYU)';
+      repBtn.disabled = inventory.materials.wood < 1;
+      repBtn.addEventListener('click', () => {
+        const r = inventory.repairSword();
+        showToast(r.message, r.ok ? 'gold' : 'hot');
+        if (r.ok) {
+          sfx.harvest();
+          syncStatsUI();
+          renderInventoryUI();
+        }
+      });
+      acts.appendChild(repBtn);
+    }
+  } else if (sel.kind === 'potion') {
+    const drinkBtn = document.createElement('button');
+    drinkBtn.type = 'button';
+    drinkBtn.className = 'rpg-act-btn heal';
+    drinkBtn.textContent = `MINUM (${sel.stats[0][1]})`;
+    drinkBtn.addEventListener('click', () => {
+      usePotionById(sel.id);
+      renderInventoryModal();
+    });
+    acts.appendChild(drinkBtn);
+  } else if (sel.kind === 'crop') {
+    const eatBtn = document.createElement('button');
+    eatBtn.type = 'button';
+    eatBtn.className = 'rpg-act-btn heal';
+    eatBtn.textContent = 'MAKAN (+35 HP)';
+    eatBtn.addEventListener('click', () => {
+      useCropHeal();
+      renderInventoryModal();
+    });
+    acts.appendChild(eatBtn);
+  } else {
+    const infoBtn = document.createElement('button');
+    infoBtn.type = 'button';
+    infoBtn.className = 'rpg-act-btn';
+    infoBtn.disabled = true;
+    infoBtn.textContent = 'TERSIMPAN DI TAS';
+    acts.appendChild(infoBtn);
+  }
 }
 
 function renderInventoryUI() {
@@ -2091,6 +2446,12 @@ function performWeaponSkill() {
     showToast(`⏳ ${sk.shortName} masih cooldown (${sk.cooldown.toFixed(1)} detik)!`);
     return;
   }
+  if (rpg.mp < SKILL_MP_COST) {
+    showToast(`💙 Mana tidak cukup (butuh ${SKILL_MP_COST} MP)! Tekan J untuk MP Potion (Low)`, 'hot');
+    return;
+  }
+  rpg.spendMp(SKILL_MP_COST);
+  syncRpgUI(true);
 
   const mods = skillTree.getModifiers();
 
@@ -2263,13 +2624,47 @@ function performWeaponSkill() {
   }
 }
 
+function summonHorse() {
+  if (!activeChar || sceneTransitioning || rpg.isDown) return;
+  if (currentScene === 'house_heru') {
+    showToast('🐎 Tidak bisa memanggil kuda di dalam rumah! Keluar dulu (E).', 'hot');
+    return;
+  }
+  if (!playerHorse || !playerHorse.ready) {
+    showToast('🐎 Sedang menyiapkan Kuda Putih...');
+    return;
+  }
+  if (activeChar.inVehicle?.id === 'horse') {
+    playerHorse.rearingTimer = 1.38;
+    playerHorse.play('Rear', { loop: false, forceRestart: true, fade: 0.08, timeScale: 1.05, clampWhenFinished: true });
+    sfx.vehicleHop();
+    showToast('🐎 Hiyaa! Kuda Putih siap berlari!', 'gold');
+    return;
+  }
+  if (activeChar.inVehicle) exitVehicleIfAny();
+  const env = getOutdoorEnv();
+  const ok = playerHorse.summonNear(activeChar.root.position, activeChar.facingAngle, env);
+  if (ok) {
+    sfx.wave();
+    setTimeout(() => sfx.vehicleHop(), 140);
+    showToast('🐎 Kuda Putih dipanggil! Tekan E di dekatnya untuk menunggangi!', 'gold');
+  }
+}
+
 function exitVehicleIfAny() {
   if (!activeChar || !activeChar.inVehicle) return;
   const v = activeChar.inVehicle;
   v.speed = 0;
   activeChar.inVehicle = null;
-  activeChar.root.position.copy(v.group.position).add(new THREE.Vector3(1.5, 0, 0));
-  activeChar.root.position.y = world.getGroundHeight(activeChar.root.position.x, activeChar.root.position.z).y;
+  const side = new THREE.Vector3(Math.cos(v.group.rotation.y) * 1.45, 0, -Math.sin(v.group.rotation.y) * 1.45);
+  activeChar.root.position.copy(v.group.position).add(side);
+  const env = getOutdoorEnv();
+  if (env) {
+    const gInfo = env.getExactGroundHeight
+      ? env.getExactGroundHeight(activeChar.root.position.x, activeChar.root.position.z)
+      : env.getGroundHeight(activeChar.root.position.x, activeChar.root.position.z);
+    activeChar.root.position.y = gInfo.y;
+  }
   activeChar.setProp(currentWeapon === 'none' ? 'none' : currentWeapon);
   activeChar.play('Idle');
   sfx.vehicleHop();
@@ -2324,6 +2719,12 @@ function findNearestInteractable() {
         return { type: 'exit_savana', label: 'Kembali ke Pekarangan Rumah Heru 🏡' };
       }
     }
+    if (playerHorse && playerHorse.ready && playerHorse.root.visible) {
+      const dH = p.distanceTo(playerHorse.root.position);
+      if (dH < 2.8) {
+        return { type: 'vehicle', target: playerHorse.vehicle, label: playerHorse.vehicle.label };
+      }
+    }
     return null;
   }
 
@@ -2375,12 +2776,19 @@ function findNearestInteractable() {
       best = { type: 'crop', target: cr, label: cr.type === 'hoe' ? 'Cangkul & Panen Gandum' : 'Petik Buah Berry' };
     }
   }
-  // Vehicles
+  // Vehicles (including summoned/grazing White Horse!)
   for (const vh of world.vehicles) {
     const d = p.distanceTo(vh.group.position);
     if (d < 2.5 && d < bestD) {
       bestD = d;
       best = { type: 'vehicle', target: vh, label: vh.label };
+    }
+  }
+  if (playerHorse && playerHorse.ready && playerHorse.root.visible) {
+    const dH = p.distanceTo(playerHorse.root.position);
+    if (dH < 2.8 && dH < bestD) {
+      bestD = dH;
+      best = { type: 'vehicle', target: playerHorse.vehicle, label: playerHorse.vehicle.label };
     }
   }
   // Park Bench
@@ -2724,7 +3132,9 @@ window.addEventListener('keydown', (e) => {
   } else if (code === 'KeyE') {
     triggerInteract();
   } else if (code === 'KeyH') {
-    useCropHeal();
+    useQuickPotion('hp');
+  } else if (code === 'KeyJ') {
+    useQuickPotion('mp');
   } else if (code === 'KeyX') {
     performWeaponSkill();
   } else if (code === 'KeyF') {
@@ -2733,32 +3143,38 @@ window.addEventListener('keydown', (e) => {
     performReload();
   } else if (code === 'Digit0') {
     setWeapon('none');
-  } else if (code === 'KeyG') {
-    setWeapon('sword');
   } else if (code === 'Digit1') {
-    setWeapon('pistol');
+    setWeapon('sword');
   } else if (code === 'Digit2') {
-    setWeapon('shotgun');
-  } else if (code === 'KeyQ') {
-    setWeapon('ak43');
+    setWeapon('pistol');
   } else if (code === 'Digit3') {
-    setWeapon('bow');
+    setWeapon('shotgun');
   } else if (code === 'Digit4') {
-    triggerDirectAnim('Wave');
+    setWeapon('ak43');
   } else if (code === 'Digit5') {
+    setWeapon('bow');
+  } else if (code === 'Digit6') {
+    triggerDirectAnim('Wave');
+  } else if (code === 'Digit7') {
     triggerDirectAnim('Angry');
     showToast('💢 Marah! Wajah memerah + tanda !', 'hot');
-  } else if (code === 'Digit6') {
+  } else if (code === 'Digit8') {
     triggerDirectAnim('Sad');
     showToast('😢 Sedih! Air mata 3D aktif');
-  } else if (code === 'Digit7') {
+  } else if (code === 'Digit9') {
     triggerDirectAnim('Surprised');
-  } else if (code === 'Digit8') {
+  } else if (code === 'KeyG') {
     triggerDirectAnim('Sleep');
     showToast('😴 Mode tidur (Kelopak mata ◡ ◡)');
-  } else if (code === 'Digit9') {
+  } else if (code === 'KeyQ') {
     triggerDirectAnim('Death');
     showToast('💀 KO! Mata X X aktif (gerak WASD untuk bangkit)', 'hot');
+  } else if (code === 'KeyV') {
+    summonHorse();
+  } else if (code === 'Space' && activeChar && activeChar.inVehicle?.id === 'horse' && activeChar.inVehicle.onGround && !rpg.isDown) {
+    activeChar.inVehicle.onGround = false;
+    activeChar.inVehicle.velY = 6.8;
+    sfx.jump();
   } else if (code === 'Space' && activeChar && activeChar.onGround && !activeChar.inVehicle && !rpg.isDown) {
     manualPreviewLock = false;
     resetCombatState();
@@ -2854,7 +3270,26 @@ if (ui.btnIqbal) ui.btnIqbal.addEventListener('click', () => setActiveCharacter(
 if (ui.charNameToggle) {
   ui.charNameToggle.addEventListener('click', () => setActiveCharacter(activeChar?.id === 'heru' ? 'iqbal' : 'heru'));
 }
+let mapHoverCoord = null;
+if (ui.savanaFullmapCanvas) {
+  ui.savanaFullmapCanvas.addEventListener('pointermove', (e) => {
+    const rect = ui.savanaFullmapCanvas.getBoundingClientRect();
+    mapHoverCoord = canvasToWorldCoord(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+    if (ui.mapCoordText && activeChar) {
+      const p = activeChar.root.position;
+      ui.mapCoordText.textContent = `Posisi: X ${Math.round(p.x)}, Y ${Math.round(p.y)}, Z ${Math.round(p.z)} • Kursor: X ${mapHoverCoord.x}, Z ${mapHoverCoord.z}`;
+    }
+  });
+  ui.savanaFullmapCanvas.addEventListener('pointerleave', () => {
+    mapHoverCoord = null;
+    if (ui.mapCoordText && activeChar) {
+      const p = activeChar.root.position;
+      ui.mapCoordText.textContent = `Posisi: X ${Math.round(p.x)}, Y ${Math.round(p.y)}, Z ${Math.round(p.z)}`;
+    }
+  });
+}
 if (ui.btnMap) ui.btnMap.addEventListener('click', () => toggleSavanaMapModal());
+if (ui.btnSummonHorse) ui.btnSummonHorse.addEventListener('click', () => summonHorse());
 if (ui.savanaMinimap) ui.savanaMinimap.addEventListener('click', () => toggleSavanaMapModal(true));
 if (ui.btnCloseMap) ui.btnCloseMap.addEventListener('click', () => toggleSavanaMapModal(false));
 if (ui.savanaMapModal) {
@@ -2904,7 +3339,9 @@ if (ui.btnCamReset) ui.btnCamReset.addEventListener('click', () => {
   camState.distance = 4.4;
 });
 ui.btnInventory.addEventListener('click', () => toggleInventoryModal());
-if (ui.btnQuickHeal) ui.btnQuickHeal.addEventListener('click', () => useCropHeal());
+if (ui.btnPotionHp) ui.btnPotionHp.addEventListener('click', () => useQuickPotion('hp'));
+if (ui.btnPotionMp) ui.btnPotionMp.addEventListener('click', () => useQuickPotion('mp'));
+if (ui.btnQuickHeal) ui.btnQuickHeal.addEventListener('click', () => useQuickPotion('hp'));
 if (ui.btnSkillTree) ui.btnSkillTree.addEventListener('click', () => toggleSkillModal());
 if (ui.btnSpPill) ui.btnSpPill.addEventListener('click', () => toggleSkillModal(true));
 if (ui.btnCloseSkill) ui.btnCloseSkill.addEventListener('click', () => toggleSkillModal(false));
@@ -2927,6 +3364,30 @@ if (ui.btnResetSkills) {
   });
 }
 ui.btnCloseInv.addEventListener('click', () => toggleInventoryModal(false));
+if (ui.invTabs) {
+  ui.invTabs.querySelectorAll('.rpg-bp-tab').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      invActiveTab = tabBtn.dataset.tab || 'all';
+      ui.invTabs.querySelectorAll('.rpg-bp-tab').forEach((b) => b.classList.toggle('active', b === tabBtn));
+      renderInventoryModal();
+    });
+  });
+}
+if (ui.invSearchInput) {
+  ui.invSearchInput.addEventListener('input', () => {
+    invSearchQuery = ui.invSearchInput.value || '';
+    renderInventoryModal();
+  });
+}
+if (ui.btnInvSort) {
+  ui.btnInvSort.addEventListener('click', () => {
+    const order = ['category', 'qty', 'name'];
+    const labels = { category: '⇅ SORT', qty: '⇅ QTY', name: '⇅ A-Z' };
+    invSortMode = order[(order.indexOf(invSortMode) + 1) % order.length];
+    ui.btnInvSort.textContent = labels[invSortMode];
+    renderInventoryModal();
+  });
+}
 ui.invModal.addEventListener('click', (e) => {
   if (e.target === ui.invModal) toggleInventoryModal(false);
 });
@@ -3021,9 +3482,11 @@ function updatePlayer(dt) {
   // Vehicle Driving / Riding Mode!
   if (activeChar.inVehicle) {
     const vh = activeChar.inVehicle;
-    const accel = moveF * 18.0;
+    const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const effMax = (vh.id === 'horse' && sprinting && vh.sprintSpeed) ? vh.sprintSpeed : vh.maxSpeed;
+    const accel = moveF * (vh.id === 'horse' ? (sprinting ? 14.5 : 10.5) : 18.0);
     if (moveF !== 0) {
-      vh.speed = THREE.MathUtils.clamp(vh.speed + accel * dt, -vh.maxSpeed * 0.45, vh.maxSpeed);
+      vh.speed = THREE.MathUtils.clamp(vh.speed + accel * dt, -effMax * 0.45, effMax);
     } else {
       vh.speed *= Math.max(0, 1 - dt * 5.2);
       if (Math.abs(vh.speed) < 0.05) vh.speed = 0;
@@ -3035,29 +3498,59 @@ function updatePlayer(dt) {
     }
 
     const fwd = new THREE.Vector3(Math.sin(vh.group.rotation.y), 0, Math.cos(vh.group.rotation.y));
-    vh.group.position.addScaledVector(fwd, vh.speed * dt);
+    const prevX = vh.group.position.x;
+    const prevZ = vh.group.position.z;
+    const nextX = prevX + fwd.x * vh.speed * dt;
+    const nextZ = prevZ + fwd.z * vh.speed * dt;
 
-    // Keep inside island boundary (R = 23.0)
-    const r = Math.hypot(vh.group.position.x, vh.group.position.z);
-    if (r > 22.8) {
-      vh.group.position.x *= 22.8 / r;
-      vh.group.position.z *= 22.8 / r;
-      vh.speed *= 0.3;
+    const isSav = currentScene === 'savana' && !!savana;
+    if (isSav) {
+      if (!savana.isWaterBlocked(nextX, nextZ) || savana.isWaterBlocked(prevX, prevZ)) {
+        vh.group.position.x = nextX;
+        vh.group.position.z = nextZ;
+      } else {
+        vh.speed *= 0.25;
+      }
+      vh.group.position.x = Math.max(-592, Math.min(592, vh.group.position.x));
+      vh.group.position.z = Math.max(-592, Math.min(592, vh.group.position.z));
+      if (savana.resolveObstacleCollision) savana.resolveObstacleCollision(vh.group.position, 0.75);
+    } else if (world) {
+      vh.group.position.x = nextX;
+      vh.group.position.z = nextZ;
+      const r = Math.hypot(vh.group.position.x, vh.group.position.z);
+      if (r > 22.8) {
+        vh.group.position.x *= 22.8 / r;
+        vh.group.position.z *= 22.8 / r;
+        vh.speed *= 0.3;
+      }
+      world.resolveHouseCollision(vh.group.position, false);
+      if (world.resolveObstacleCollision) world.resolveObstacleCollision(vh.group.position, 0.65);
     }
 
-    // Spin wheels / gallop horse legs!
+    // Track exact ground height & jump gravity for White Horse!
+    const envRide = getOutdoorEnv();
+    const gRide = envRide
+      ? (envRide.getExactGroundHeight ? envRide.getExactGroundHeight(vh.group.position.x, vh.group.position.z) : envRide.getGroundHeight(vh.group.position.x, vh.group.position.z))
+      : { y: 0 };
+    if (vh.id === 'horse') {
+      if (!vh.onGround) {
+        vh.velY -= 17.5 * dt;
+        vh.group.position.y += vh.velY * dt;
+        if (vh.group.position.y <= gRide.y) {
+          vh.group.position.y = gRide.y;
+          vh.velY = 0;
+          vh.onGround = true;
+        }
+      } else {
+        if (gRide.y >= vh.group.position.y) vh.group.position.y = gRide.y;
+        else vh.group.position.y = THREE.MathUtils.lerp(vh.group.position.y, gRide.y, Math.min(1, dt * 20));
+      }
+    }
+
+    // Spin wheels (car / motorcycle)
     for (const w of vh.wheels) w.rotation.x += vh.speed * dt * 2.8;
-    if (vh.horseLegs) {
-      const t = world.elapsed * (Math.abs(vh.speed) > 0.4 ? 12 : 2);
-      const amp = Math.abs(vh.speed) > 0.4 ? 0.52 : 0.04;
-      vh.horseLegs[0].rotation.x = Math.sin(t) * amp;
-      vh.horseLegs[1].rotation.x = -Math.sin(t) * amp;
-      vh.horseLegs[2].rotation.x = -Math.sin(t) * amp;
-      vh.horseLegs[3].rotation.x = Math.sin(t) * amp;
-      vh.group.position.y = Math.abs(vh.speed) > 0.4 ? Math.abs(Math.sin(t)) * 0.14 : 0;
-    }
 
-    // Mount character cleanly onto vehicle seat!
+    // Mount character cleanly onto vehicle saddle/seat!
     const seatWorld = vh.seatOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), vh.group.rotation.y);
     activeChar.root.position.copy(vh.group.position).add(seatWorld);
     activeChar.facingAngle = vh.group.rotation.y;
@@ -3100,8 +3593,35 @@ function updatePlayer(dt) {
 
     const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
     const isSavana = currentScene === 'savana';
-    const speed = (isSavana ? (sprinting ? 12.5 : 5.0) : (sprinting ? 6.4 : 3.2)) * moveSpeedMult;
-    activeChar.root.position.addScaledVector(moveDir, speed * dt);
+    const puddleSlow = (enemyManager && isCombatScene())
+      ? enemyManager.getStickySlowFactor(activeChar.root.position)
+      : 1.0;
+    const slimeSlow = slimeSlowTimer > 0 ? Math.min(puddleSlow, 0.55) : puddleSlow;
+    const speed = (isSavana ? (sprinting ? 12.5 : 5.0) : (sprinting ? 6.4 : 3.2)) * moveSpeedMult * slimeSlow;
+    const prevX = activeChar.root.position.x;
+    const prevZ = activeChar.root.position.z;
+    const nextX = prevX + moveDir.x * speed * dt;
+    const nextZ = prevZ + moveDir.z * speed * dt;
+
+    if (isSavana && savana) {
+      // Prevent walking from dry land/pier into deep lake/river water (allow walking cleanly on bridges & pier,
+      // and allow escaping back to shore if an older save started in water!)
+      const alreadyInWater = savana.isWaterBlocked(prevX, prevZ);
+      if (alreadyInWater || !savana.isWaterBlocked(nextX, nextZ)) {
+        activeChar.root.position.x = nextX;
+        activeChar.root.position.z = nextZ;
+      } else if (!savana.isWaterBlocked(nextX, prevZ)) {
+        activeChar.root.position.x = nextX;
+      } else if (!savana.isWaterBlocked(prevX, nextZ)) {
+        activeChar.root.position.z = nextZ;
+      } else if (waterToastCooldown <= 0) {
+        waterToastCooldown = 2.6;
+        showToast('🌊 Air danau/sungai terlalu dalam! Gunakan jembatan atau dermaga.');
+      }
+    } else {
+      activeChar.root.position.x = nextX;
+      activeChar.root.position.z = nextZ;
+    }
 
     // Keep inside active scene boundaries (Island fence w/ South Savana corridor vs House vs 1.28km Savana)
     if (currentScene === 'house_heru' && interior) {
@@ -3110,6 +3630,9 @@ function updatePlayer(dt) {
       const bound = 595;
       activeChar.root.position.x = Math.max(-bound, Math.min(bound, activeChar.root.position.x));
       activeChar.root.position.z = Math.max(-bound, Math.min(bound, activeChar.root.position.z));
+      if (savana.resolveObstacleCollision) {
+        savana.resolveObstacleCollision(activeChar.root.position, 0.45);
+      }
       if (
         savanaPortalCooldown <= 0
         && savana.returnGate
@@ -3137,6 +3660,9 @@ function updatePlayer(dt) {
         }
       }
       world.resolveHouseCollision(activeChar.root.position, false);
+      if (world.resolveObstacleCollision) {
+        world.resolveObstacleCollision(activeChar.root.position, 0.42);
+      }
     }
 
     // Smooth shortest-angle yaw rotation toward movement direction (+Z forward!)
@@ -3148,7 +3674,9 @@ function updatePlayer(dt) {
     activeChar.root.rotation.y = activeChar.facingAngle;
 
     const env = getOutdoorEnv();
-    const gInfo = env ? env.getGroundHeight(activeChar.root.position.x, activeChar.root.position.z) : { y: 0, onStairs: false };
+    const gInfo = env
+      ? (env.getExactGroundHeight ? env.getExactGroundHeight(activeChar.root.position.x, activeChar.root.position.z) : env.getGroundHeight(activeChar.root.position.x, activeChar.root.position.z))
+      : { y: 0, onStairs: false };
     if (activeChar.onGround && !activeChar.isOneShot) {
       if (gInfo.onStairs) {
         activeChar.play('Climb_Stairs', { loop: true, fade: 0.12 });
@@ -3168,9 +3696,11 @@ function updatePlayer(dt) {
     activeChar.play('Idle', { loop: true, fade: 0.16 });
   }
 
-  // Vertical jump gravity + stair/porch/terrain height tracking
+  // Vertical jump gravity + stair/porch/terrain height tracking (exact raycast for Savana so feet never sink!)
   const envFloor = getOutdoorEnv();
-  const gInfo = envFloor ? envFloor.getGroundHeight(activeChar.root.position.x, activeChar.root.position.z) : { y: 0, onStairs: false };
+  const gInfo = envFloor
+    ? (envFloor.getExactGroundHeight ? envFloor.getExactGroundHeight(activeChar.root.position.x, activeChar.root.position.z) : envFloor.getGroundHeight(activeChar.root.position.x, activeChar.root.position.z))
+    : { y: 0, onStairs: false };
   let floorY = gInfo.y;
   if (activeChar.isSleeping) {
     floorY = (currentScene === 'house_heru' && interior) ? interior.bed.sleepPos.y : (world ? world.bed.sleepPos.y : 0.12);
@@ -3188,7 +3718,12 @@ function updatePlayer(dt) {
       activeChar.play(isMoving ? 'Walk' : 'Idle', { fade: 0.1 });
     }
   } else {
-    activeChar.root.position.y = THREE.MathUtils.lerp(activeChar.root.position.y, floorY, Math.min(1, dt * 16));
+    // Snap upward immediately so feet NEVER clip inside rising sand/hills, lerp smoothly downhill!
+    if (floorY >= activeChar.root.position.y) {
+      activeChar.root.position.y = floorY;
+    } else {
+      activeChar.root.position.y = THREE.MathUtils.lerp(activeChar.root.position.y, floorY, Math.min(1, dt * 20));
+    }
   }
 }
 
@@ -3329,16 +3864,37 @@ function animate() {
   if (characters.iqbal) characters.iqbal.update(dt);
   for (const c of clonedNpcs) c.update(dt);
   if (mp) mp.update(dt, activeChar, currentWeapon);
+  if (slimeSlowTimer > 0) slimeSlowTimer = Math.max(0, slimeSlowTimer - dt);
+  if (waterToastCooldown > 0) waterToastCooldown = Math.max(0, waterToastCooldown - dt);
   if (enemyManager && isCombatScene()) {
     const canTargetPlayer = !!(activeChar && !rpg.isDown && !activeChar.inVehicle && !sceneTransitioning);
     const activeEnv = getOutdoorEnv();
     enemyManager.update(dt, activeChar?.root.position, canTargetPlayer, rpg.level, activeEnv, {
       onEnemyAggro: () => sfx.goblinTaunt(),
       onEnemyStartSlam: (en) => {
-        sfx.goblinTaunt();
+        if (en.species !== 'slime') sfx.goblinTaunt();
+        else sfx.jump();
         if (en.tier === 'boss' || en.tier === 'elite') {
-          showToast(`⚠️ ${en.title} melompat siap JUMP-SLAM! Menghindar!`, 'hot');
+          showToast(`⚠️ ${en.title} melompat siap ${en.species === 'slime' ? 'SLIME SLAM' : 'JUMP-SLAM'}! Menghindar!`, 'hot');
         }
+      },
+      onSlimeSpitCast: () => sfx.bow(),
+      onSlimeSpitHit: (en, dmg, pos) => {
+        slimeSlowTimer = Math.max(slimeSlowTimer, 1.35);
+        handlePlayerTakeDamage(en, dmg, false, pos);
+      },
+      onSlimeSprayStart: (en) => {
+        sfx.goblinTaunt();
+        showToast(`🌊 ${en.title} menyemburkan slime! Menghindar!`, 'hot');
+      },
+      onSlimePuddleCast: (en) => {
+        sfx.groundSlam();
+        combat.camShake = Math.max(combat.camShake, 0.22);
+        showToast(`🟢 ${en.title} menyebarkan cairan slime lengket! Gerakan melambat!`, 'hot');
+      },
+      onSlimePuddleTick: (en, dmg, pos) => {
+        slimeSlowTimer = Math.max(slimeSlowTimer, 0.85);
+        handlePlayerTakeDamage(en, dmg, false, pos);
       },
       onEnemyHitPlayer: (en, dmg, isSlam, srcPos) => {
         handlePlayerTakeDamage(en, dmg, isSlam, srcPos);
@@ -3357,7 +3913,12 @@ function animate() {
       onBossPhase2: (en) => {
         sfx.goblinTaunt();
         combat.camShake = Math.max(combat.camShake, 0.22);
-        showToast(`👑🔥 ${en.title} MURKA (FASE 2)! Hati-hati Shockwave 360° & Pasukan!`, 'hot');
+        showToast(
+          en.species === 'slime'
+            ? `👑🟢 ${en.title} MURKA (FASE 2)! Semburan & cairan lengket makin ganas!`
+            : `👑🔥 ${en.title} MURKA (FASE 2)! Hati-hati Shockwave 360° & Pasukan!`,
+          'hot'
+        );
       },
       onBossShockwaveImpact: (en, impactPt, hitPlayer) => {
         sfx.groundSlam();
@@ -3400,6 +3961,15 @@ function animate() {
         refreshSavanaMaps(false);
       }
     }
+  }
+  if (playerHorse) {
+    const ridingHorse = !!(activeChar && activeChar.inVehicle?.id === 'horse');
+    playerHorse.update(dt, {
+      isRidden: ridingHorse,
+      speed: playerHorse.vehicle.speed,
+      sprinting: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+      onGround: playerHorse.vehicle.onGround,
+    });
   }
   if (interior) interior.update(dt);
   updateCamera(dt);
@@ -3460,6 +4030,7 @@ window.addEventListener('beforeunload', () => {
   if (mp) mp.dispose();
   unmountIslandEnemies();
   for (const c of clonedNpcs) c.dispose();
+  if (playerHorse) playerHorse.dispose();
   if (characters.heru) characters.heru.dispose();
   if (characters.iqbal) characters.iqbal.dispose();
   disposeCharacterAssetCache();

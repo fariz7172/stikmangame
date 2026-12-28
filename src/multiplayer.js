@@ -185,6 +185,7 @@ export class MultiplayerClient {
 
     if (msg.type === 'action') {
       if (msg.id === this.myId) return;
+      if (msg.room && msg.room !== this.myRoom) return;
       const r = this.remotes.get(msg.id);
       if (r && r.charObj && msg.action === 'anim') {
         const suf = msg.payload.suffix;

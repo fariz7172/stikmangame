@@ -31,9 +31,9 @@ function drawWorldCanvas(ctx, pxSize, opts) {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, s, s);
 
-  // Subtle contour grid on full map
+  // Subtle contour grid + numeric X/Z coordinate axis labels on full map
   if (isFull) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 1;
     for (let v = -480; v <= 480; v += 160) {
       const [gx] = toMap(v, 0, s);
@@ -162,16 +162,17 @@ function drawWorldCanvas(ctx, pxSize, opts) {
     ctx.stroke();
   }
 
-  // 8b. Live Goblin Enemy dots
+  // 8b. Live Enemy dots (Goblin = red, Slime = lime green, Boss = gold)
   for (const en of enemies) {
     if (!en.alive) continue;
     const [ex, ey] = toMap(en.root.position.x, en.root.position.z, s);
     const isBoss = en.tier === 'boss';
+    const isSlime = en.species === 'slime';
     ctx.beginPath();
     ctx.arc(ex, ey, isBoss ? (isFull ? 6.5 : 4.5) : (isFull ? 4 : 2.6), 0, Math.PI * 2);
-    ctx.fillStyle = isBoss ? '#facc15' : '#ef4444';
+    ctx.fillStyle = isBoss ? '#facc15' : (isSlime ? '#4ade80' : '#ef4444');
     ctx.fill();
-    ctx.strokeStyle = isBoss ? '#7f1d1d' : '#ffffff';
+    ctx.strokeStyle = isBoss ? '#7f1d1d' : (isSlime ? '#064e3b' : '#ffffff');
     ctx.lineWidth = isFull ? 1.4 : 0.9;
     ctx.stroke();
   }
@@ -198,10 +199,63 @@ function drawWorldCanvas(ctx, pxSize, opts) {
     ctx.restore();
   }
 
-  // 10. Compass North Marker
+  // 10. Compass North Marker & live coordinate overlay
   ctx.font = `700 ${isFull ? 13 : 10}px "Plus Jakarta Sans", sans-serif`;
   ctx.fillStyle = 'rgba(254, 240, 138, 0.95)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText('U', s / 2, isFull ? 16 : 11);
+
+  if (isFull) {
+    // Draw numeric X (bottom) & Z (left) coordinate ticks so every point on the map is readable
+    ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
+    for (let v = -480; v <= 480; v += 160) {
+      const [gx] = toMap(v, 0, s);
+      const [, gy] = toMap(0, v, s);
+      const lblX = String(v);
+      const twX = ctx.measureText(lblX).width + 6;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.fillRect(gx - twX / 2, s - 16, twX, 13);
+      ctx.fillStyle = '#fde68a';
+      ctx.textAlign = 'center';
+      ctx.fillText(lblX, gx, s - 9.5);
+
+      const lblZ = String(v);
+      const twZ = ctx.measureText(lblZ).width + 6;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.fillRect(3, gy - 6.5, twZ, 13);
+      ctx.fillStyle = '#bae6fd';
+      ctx.textAlign = 'left';
+      ctx.fillText(lblZ, 6, gy);
+    }
+    ctx.textAlign = 'center';
+  }
+
+  // Live player X/Z coordinate badge right inside minimap bottom corner!
+  if (!isFull && playerPos) {
+    const coordTxt = `X:${Math.round(playerPos.x)}  Z:${Math.round(playerPos.z)}`;
+    ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+    const tw = ctx.measureText(coordTxt).width + 12;
+    const bx = (s - tw) / 2;
+    const by = s - 18;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
+    ctx.fillRect(bx, by, tw, 15);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, tw, 15);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.textAlign = 'center';
+    ctx.fillText(coordTxt, s / 2, by + 7.5);
+  }
+}
+
+export function canvasToWorldCoord(offsetX, offsetY, rectWidth, rectHeight) {
+  const u = Math.max(0, Math.min(1, offsetX / Math.max(1, rectWidth)));
+  const v = Math.max(0, Math.min(1, offsetY / Math.max(1, rectHeight)));
+  return {
+    x: Math.round(u * SIZE - HALF),
+    z: Math.round(v * SIZE - HALF),
+  };
 }
 
 export function getSavanaLandmarks(meta, returnGatePos) {

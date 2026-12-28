@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
     rel="stylesheet" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
@@ -48,17 +48,33 @@
         <span id="player-hp-text" class="rpg-val">100/100</span>
       </div>
       <div class="rpg-bar-row">
+        <span class="rpg-lbl mp">MP</span>
+        <div class="rpg-track mp">
+          <div id="player-mp-fill" class="rpg-fill mp" style="width:100%"></div>
+        </div>
+        <span id="player-mp-text" class="rpg-val">60/60</span>
+      </div>
+      <div class="rpg-bar-row">
         <span class="rpg-lbl exp">EXP</span>
         <div class="rpg-track exp">
           <div id="player-exp-fill" class="rpg-fill exp" style="width:0%"></div>
         </div>
         <span id="player-exp-text" class="rpg-val">0/100</span>
       </div>
+      <div class="rpg-potion-bar">
+        <button id="btn-potion-hp" class="pot-btn hp" title="Minum HP Potion (Low +25 HP) — Tekan H">
+          <kbd>H</kbd> 🧪 <span id="pot-hp-count">3</span>
+        </button>
+        <button id="btn-potion-mp" class="pot-btn mp" title="Minum MP Potion (Low +25 MP) — Tekan J">
+          <kbd>J</kbd> 💧 <span id="pot-mp-count">3</span>
+        </button>
+      </div>
     </div>
   </div>
 
   <!-- Top-Right Controls -->
   <div id="hud-top-right">
+    <button id="btn-summon-horse" class="icon-btn" title="Panggil Kuda Putih (V)">🐎 Kuda</button>
     <button id="btn-map" class="icon-btn map-accent hidden" title="Buka Peta Savana (M)">🗺️ Peta</button>
     <button id="btn-skill-tree" class="icon-btn skill-accent" title="Buka Skill Tree Senjata (K)">🌳 Skill <span
         id="sp-count-badge" class="sp-mini-badge hidden">0</span></button>
@@ -136,23 +152,23 @@
 
   <!-- Floating Emote Popover (mounted outside #hud-bottom so overflow never clips it!) -->
   <div id="emote-popover" class="emote-popover hidden">
-    <button class="slot-btn emote-btn" data-emote="Wave" title="Menyapa (4)">
-      <span class="slot-key">4</span><span class="slot-ico">👋</span><span class="slot-txt">Sapa</span>
+    <button class="slot-btn emote-btn" data-emote="Wave" title="Menyapa (6)">
+      <span class="slot-key">6</span><span class="slot-ico">👋</span><span class="slot-txt">Sapa</span>
     </button>
-    <button class="slot-btn emote-btn hot" data-emote="Angry" title="Marah (5)">
-      <span class="slot-key">5</span><span class="slot-ico">💢</span><span class="slot-txt">Marah</span>
+    <button class="slot-btn emote-btn hot" data-emote="Angry" title="Marah (7)">
+      <span class="slot-key">7</span><span class="slot-ico">💢</span><span class="slot-txt">Marah</span>
     </button>
-    <button class="slot-btn emote-btn" data-emote="Sad" title="Sedih (6)">
-      <span class="slot-key">6</span><span class="slot-ico">😢</span><span class="slot-txt">Sedih</span>
+    <button class="slot-btn emote-btn" data-emote="Sad" title="Sedih (8)">
+      <span class="slot-key">8</span><span class="slot-ico">😢</span><span class="slot-txt">Sedih</span>
     </button>
-    <button class="slot-btn emote-btn" data-emote="Surprised" title="Kaget (7)">
-      <span class="slot-key">7</span><span class="slot-ico">😲</span><span class="slot-txt">Kaget</span>
+    <button class="slot-btn emote-btn" data-emote="Surprised" title="Kaget (9)">
+      <span class="slot-key">9</span><span class="slot-ico">😲</span><span class="slot-txt">Kaget</span>
     </button>
-    <button class="slot-btn emote-btn" data-emote="Sleep" title="Tidur (8)">
-      <span class="slot-key">8</span><span class="slot-ico">😴</span><span class="slot-txt">Tidur</span>
+    <button class="slot-btn emote-btn" data-emote="Sleep" title="Tidur (G)">
+      <span class="slot-key">G</span><span class="slot-ico">😴</span><span class="slot-txt">Tidur</span>
     </button>
-    <button class="slot-btn emote-btn" data-emote="Death" title="Mati / KO (9)">
-      <span class="slot-key">9</span><span class="slot-ico">💀</span><span class="slot-txt">KO</span>
+    <button class="slot-btn emote-btn" data-emote="Death" title="Mati / KO (Q)">
+      <span class="slot-key">Q</span><span class="slot-ico">💀</span><span class="slot-txt">KO</span>
     </button>
   </div>
 
@@ -173,6 +189,7 @@
       <div class="map-legend">
         <span><i class="dot-player"></i> Kamu</span>
         <span><i class="dot-enemy"></i> Goblin</span>
+        <span><i class="dot-slime" style="background:#4ade80;border:1.5px solid #064e3b;"></i> Slime</span>
         <span><i class="dot-boss"></i> Boss Goa</span>
         <span><i class="dot-ammo"></i> Amunisi</span>
         <span><i class="dot-bridge"></i> Jembatan</span>
@@ -181,20 +198,75 @@
     </div>
   </div>
 
-  <!-- RPG Inventory Modal (Weapons, Durability, Ammo & Resources) -->
-  <div id="inventory-modal" class="hidden">
-    <div class="inv-card">
-      <div class="drawer-header">
-        <div>
-          <h3>🎒 Tas &amp; Inventory</h3>
-          <span class="drawer-sub">Ambil senjata &amp; pack amunisi di pulau (tekan E) lalu kelola di sini</span>
+  <!-- Ornate Dark-Navy & Antique-Gold RPG Inventory Modal (Reference Layout) -->
+  <div id="inventory-modal" class="hidden rpg-inv-overlay">
+    <div class="rpg-inv-shell">
+      <!-- Top Ornate Title Banner -->
+      <div class="rpg-inv-banner">
+        <div class="rpg-banner-line left"></div>
+        <div class="rpg-banner-title">
+          <span class="rpg-diamond">◆</span>
+          <h2>PLAYER INVENTORY</h2>
+          <span class="rpg-diamond">◆</span>
         </div>
-        <button id="btn-close-inv" class="close-x">✕</button>
+        <div class="rpg-banner-line right"></div>
+        <button id="btn-close-inv" class="rpg-inv-close" title="Tutup (I / Esc)">✕</button>
       </div>
-      <div class="inv-section-label">SENJATA DIMILIKI</div>
-      <div id="inv-weapons-grid" class="inv-weapons-grid"></div>
-      <div class="inv-section-label">AMUNISI &amp; BAHAN</div>
-      <div id="inv-items-grid" class="inv-items-grid"></div>
+
+      <!-- 2-Column Body: Player Backpack (Left) + Item Inspection / Details (Right) -->
+      <div class="rpg-inv-columns">
+        <!-- LEFT PANEL: PLAYER BACKPACK -->
+        <div class="rpg-inv-col-wrap">
+          <div class="rpg-col-caption">PLAYER INVENTORY / BACKPACK</div>
+          <div class="rpg-panel-gold rpg-backpack-panel">
+            <div class="rpg-bp-head">
+              <div class="rpg-bp-title-row">
+                <span class="rpg-bp-ico">🎒</span>
+                <div>
+                  <div class="rpg-bp-title">PLAYER BACKPACK</div>
+                  <div id="inv-slot-summary" class="rpg-bp-sub">0 / 24 Slots</div>
+                </div>
+              </div>
+              <div class="rpg-bp-vitals">
+                <span class="rpg-vital hp" id="inv-stat-hp">❤️ 100/100</span>
+                <span class="rpg-vital mp" id="inv-stat-mp">💧 60/60</span>
+              </div>
+            </div>
+
+            <!-- Gold Underline Category Tabs -->
+            <div id="inv-tabs" class="rpg-bp-tabs" role="tablist">
+              <button type="button" class="rpg-bp-tab active" data-tab="all">SEMUA</button>
+              <button type="button" class="rpg-bp-tab" data-tab="weapons">SENJATA</button>
+              <button type="button" class="rpg-bp-tab" data-tab="potions">POTION</button>
+              <button type="button" class="rpg-bp-tab" data-tab="items">BAHAN</button>
+            </div>
+
+            <!-- Search + Sort Toolbar -->
+            <div class="rpg-bp-toolbar">
+              <div class="rpg-search-wrap">
+                <span class="rpg-search-ico">🔍</span>
+                <input id="inv-search-input" type="text" placeholder="Cari item..." autocomplete="off" />
+              </div>
+              <button id="btn-inv-sort" type="button" class="rpg-tool-btn" title="Urutkan slot">⇅ SORT</button>
+            </div>
+
+            <!-- 6×4 Square Beveled Slot Grid -->
+            <div id="inv-slot-grid" class="rpg-slot-grid"></div>
+
+            <!-- Bottom Quickbar / Hotbar Strip -->
+            <div class="rpg-quickbar-wrap">
+              <div class="rpg-quickbar-label">QUICKBAR / HOTBAR</div>
+              <div id="inv-quickbar" class="rpg-quickbar"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT PANEL: ITEM INSPECTION / DETAILS -->
+        <div class="rpg-inv-col-wrap inspect-col">
+          <div class="rpg-col-caption">ITEM INSPECTION / DETAILS</div>
+          <div id="inv-inspect-panel" class="rpg-panel-gold rpg-inspect-panel"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -243,13 +315,15 @@
         <div>Buka / Tutup <b>Skill Tree</b> (Upgrade Pedang, Shotgun, Pistol/AK-43/Panah!)</div>
         <div><kbd>X</kbd></div>
         <div>Aktifkan <b>Skill Ultimate Senjata</b> (Tebasan Badai Area / Super Shell / Tembakan Kipas)</div>
-        <div><kbd>H</kbd></div>
-        <div>Makan 1 🌾 Hasil Panen (+35 HP) • Tidur di Kasur untuk HP Penuh!</div>
+        <div><kbd>H</kbd> / <kbd>J</kbd></div>
+        <div>Minum <b>HP Potion</b> (+25 HP) / <b>MP Potion</b> (+25 MP) • Tidur di Kasur untuk HP &amp; MP Penuh!</div>
+        <div><kbd>V</kbd></div>
+        <div><b>Panggil Kuda Putih</b> (di Pekarangan &amp; Grand Savana • Naik dengan <kbd>E</kbd>, <kbd>Shift</kbd> Gallop, <kbd>Space</kbd> Lompat)</div>
         <div><kbd>Tab</kbd></div>
         <div>Ganti karakter (Heru ⇄ Kapten Iqbal)</div>
-        <div><kbd>0</kbd> <kbd>G</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>Q</kbd> <kbd>3</kbd> <kbd>R</kbd></div>
+        <div><kbd>0</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd> <kbd>R</kbd></div>
         <div>Tinju, Pedang, Pistol, Shotgun, AK-43 (30 Mag), Panah, Reload</div>
-        <div><kbd>4</kbd> – <kbd>9</kbd></div>
+        <div><kbd>6</kbd> – <kbd>9</kbd>, <kbd>G</kbd>, <kbd>Q</kbd></div>
         <div>Emote: Sapa, Marah (💢), Sedih (😢), Kaget, Tidur (😴), KO (💀)</div>
       </div>
       <p class="help-tip">💡 <b>Pekarangan Rumah Heru</b> adalah zona aman awal! Masuk Rumah Heru (<kbd>E</kbd>), panen

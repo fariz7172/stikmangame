@@ -58,10 +58,14 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 let nextPlayerNum = 1;
 const players = new Map(); // id -> { ws, state }
 
-function broadcast(payload, excludeId = null) {
+const ALLOWED_ROOMS = new Set(['island', 'house_heru', 'savana']);
+const ALLOWED_ACTIONS = new Set(['shoot', 'anim', 'emote', 'chop', 'target_hit', 'dummy_hit']);
+
+function broadcast(payload, excludeId = null, roomFilter = null) {
   const raw = JSON.stringify(payload);
   for (const [id, entry] of players.entries()) {
     if (id === excludeId) continue;
+    if (roomFilter && entry.state.room !== roomFilter) continue;
     if (entry.ws.readyState === WebSocket.OPEN) {
       entry.ws.send(raw);
     }
@@ -133,18 +137,25 @@ wss.on('connection', (ws) => {
       state.anim = typeof msg.anim === 'string' ? msg.anim.slice(0, 32) : 'Idle';
       state.weapon = typeof msg.weapon === 'string' ? msg.weapon.slice(0, 16) : 'none';
       state.prop = typeof msg.prop === 'string' ? msg.prop.slice(0, 16) : 'none';
-      state.inVehicle = msg.inVehicle || null;
-      state.room = msg.room === 'house_heru' ? 'house_heru' : 'island';
+      state.inVehicle = typeof msg.inVehicle === 'string' ? msg.inVehicle.slice(0, 24) : null;
+      state.room = ALLOWED_ROOMS.has(msg.room) ? msg.room : 'island';
       broadcast({ type: 'state', id, state }, id);
     } else if (msg.type === 'action') {
-      // One-shot synced gameplay events: shoot, emote, chop, target_hit, dummy_hit
+      // One-shot synced gameplay events: shoot, emote, chop, target_hit, dummy_hit, anim
+      const action = typeof msg.action === 'string' ? msg.action.slice(0, 24) : '';
+      if (!ALLOWED_ACTIONS.has(action)) return;
+      const payload = (msg.payload && typeof msg.payload === 'object' && !Array.isArray(msg.payload))
+        ? msg.payload
+        : {};
+      if (JSON.stringify(payload).length > 512) return;
       broadcast({
         type: 'action',
         id,
         name: state.name,
-        action: msg.action,
-        payload: msg.payload || {},
-      }, id);
+        room: state.room,
+        action,
+        payload,
+      }, id, state.room);
     } else if (msg.type === 'chat') {
       const text = String(msg.text || '').trim().slice(0, 90);
       if (!text) return;

@@ -7,7 +7,7 @@ const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath('/draco/');
 dracoLoader.preload();
 
-const gltfLoader = new GLTFLoader();
+export const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);
 
 // Shared Asset Cache: every GLB URL is downloaded & decoded ONCE, then instanced via SkeletonUtils.clone()
@@ -373,6 +373,14 @@ export class StikmanCharacter {
       upperArmR: null, forearmR: null, handR: null,
       upperArmL: null, forearmL: null, handL: null,
     };
+    this.legBones = {
+      thighL: null, shinL: null, footL: null,
+      thighR: null, shinR: null, footR: null,
+    };
+    this.legRestPos = {
+      thighL: null, thighR: null,
+    };
+    this.rideHorseWeight = 0;
     this.weaponArmWeights = { sword: 0, pistol: 0, shotgun: 0, ak43: 0, bow: 0 };
 
     // Kinematics state
@@ -434,6 +442,18 @@ export class StikmanCharacter {
           handL = obj;
           this.armBones.handL = obj;
         }
+        if (normName === 'thighl') {
+          this.legBones.thighL = obj;
+          this.legRestPos.thighL = obj.position.clone();
+        }
+        if (normName === 'shinl') this.legBones.shinL = obj;
+        if (normName === 'footl') this.legBones.footL = obj;
+        if (normName === 'thighr') {
+          this.legBones.thighR = obj;
+          this.legRestPos.thighR = obj.position.clone();
+        }
+        if (normName === 'shinr') this.legBones.shinR = obj;
+        if (normName === 'footr') this.legBones.footR = obj;
       }
     });
 
@@ -673,6 +693,42 @@ export class StikmanCharacter {
           Q_TMP.copy(Q_IDENTITY).slerp(qDelta, w);
           bone.quaternion.multiply(Q_TMP);
         }
+      }
+    }
+
+    // Smoothly widen legs into a horse-hugging astride pose when riding White Horse!
+    // Keeps knees & boots clearly OUTSIDE the horse's ±0.34m saddle/ribcage!
+    const wantRide = (this.inVehicle?.id === 'horse' || this.currentSuffix === 'Ride_Horse') ? 1.0 : 0.0;
+    this.rideHorseWeight += (wantRide - this.rideHorseWeight) * Math.min(1, 1 - Math.exp(-16 * dt));
+    if (this.rideHorseWeight < 0.001) this.rideHorseWeight = 0;
+    if (this.rideHorseWeight > 0 && this.legBones.thighL && this.legBones.thighR) {
+      const rw = this.rideHorseWeight;
+      const tL = this.legBones.thighL;
+      const tR = this.legBones.thighR;
+      const sL = this.legBones.shinL;
+      const sR = this.legBones.shinR;
+
+      // Gently widen hip spread onto top saddle flaps without distorting pants
+      if (this.legRestPos.thighL) {
+        tL.position.x = THREE.MathUtils.lerp(tL.position.x, this.legRestPos.thighL.x + 0.095, rw);
+      }
+      if (this.legRestPos.thighR) {
+        tR.position.x = THREE.MathUtils.lerp(tR.position.x, this.legRestPos.thighR.x - 0.095, rw);
+      }
+
+      // Splay thighs outward & slightly forward so knees hug outside ±0.31m saddle flaps!
+      const qThighL = mkQ(0.32, -0.35, -2.02);
+      const qThighR = mkQ(0.32,  0.35,  2.02);
+      const qShinL  = mkQ(-0.88, 0.0, -0.45);
+      const qShinR  = mkQ(-0.88, 0.0,  0.45);
+      tL.quaternion.slerp(qThighL, rw);
+      tR.quaternion.slerp(qThighR, rw);
+      if (sL) sL.quaternion.slerp(qShinL, rw);
+      if (sR) sR.quaternion.slerp(qShinR, rw);
+    } else if (this.legBones.thighL && this.legRestPos.thighL) {
+      this.legBones.thighL.position.x = this.legRestPos.thighL.x;
+      if (this.legBones.thighR && this.legRestPos.thighR) {
+        this.legBones.thighR.position.x = this.legRestPos.thighR.x;
       }
     }
 

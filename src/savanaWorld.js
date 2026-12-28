@@ -9,14 +9,7 @@
 // - Full .dispose() GPU VRAM cleanup when traveling back to Hometown (keeps cached GLB template).
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { createFlyingArrow3D, loadCachedGLTF } from './character.js';
-
-const savanaDraco = new DRACOLoader();
-savanaDraco.setDecoderPath('/draco/');
-const savanaLoader = new GLTFLoader();
-savanaLoader.setDRACOLoader(savanaDraco);
+import { createFlyingArrow3D, gltfLoader, loadCachedGLTF } from './character.js';
 
 const SAVANA_GLB_URL = '/models/asset%20builder/savana_landscape.glb';
 const SAVANA_META_URL = '/models/asset%20builder/savana_meta.json';
@@ -27,7 +20,7 @@ let cachedSavanaMetaPromise = null;
 function loadCachedSavanaGLB() {
   if (!cachedSavanaGltfPromise) {
     cachedSavanaGltfPromise = new Promise((resolve, reject) => {
-      savanaLoader.load(SAVANA_GLB_URL, resolve, undefined, reject);
+      gltfLoader.load(SAVANA_GLB_URL, resolve, undefined, reject);
     });
   }
   return cachedSavanaGltfPromise;
@@ -119,6 +112,7 @@ export class SavanaWorld {
     this.walkableMeshes = [];
     this.terrainMeshes = [];
     this.bridgeDeckMeshes = [];
+    this.treeColliders = [];
     this.bridgeZones = [];
     this.uvScrollers = [];
     this.foamMats = [];
@@ -300,6 +294,45 @@ export class SavanaWorld {
         this.walkableMeshes.push(obj);
       }
 
+      // Build exact solid trunk colliders for every Savana Acacia & Forest Pine tree!
+      // Sample ONLY lower 30% vertices of Mat_Acacia_Bark so you walk freely under the shade
+      // of the wide canopy and collide cleanly with the solid trunk base!
+      const isTreeObj = objName.includes('Acacia') || objName.includes('Forest_Tree')
+        || parentName.includes('Acacia') || parentName.includes('Forest_Tree');
+      if (isTreeObj && obj.material && (obj.material.name || '').includes('Bark') && obj.geometry?.attributes?.position) {
+        const posAttr = obj.geometry.attributes.position;
+        const wm = obj.matrixWorld;
+        let minY = Infinity, maxY = -Infinity;
+        const vTmp = new THREE.Vector3();
+        for (let i = 0; i < posAttr.count; i++) {
+          vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(wm);
+          if (vTmp.y < minY) minY = vTmp.y;
+          if (vTmp.y > maxY) maxY = vTmp.y;
+        }
+        const yCut = minY + Math.max(0.8, (maxY - minY) * 0.28);
+        let sx = 0, sz = 0, cnt = 0;
+        let tMinX = Infinity, tMaxX = -Infinity, tMinZ = Infinity, tMaxZ = -Infinity;
+        for (let i = 0; i < posAttr.count; i++) {
+          vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(wm);
+          if (vTmp.y <= yCut) {
+            sx += vTmp.x;
+            sz += vTmp.z;
+            cnt++;
+            if (vTmp.x < tMinX) tMinX = vTmp.x;
+            if (vTmp.x > tMaxX) tMaxX = vTmp.x;
+            if (vTmp.z < tMinZ) tMinZ = vTmp.z;
+            if (vTmp.z > tMaxZ) tMaxZ = vTmp.z;
+          }
+        }
+        if (cnt > 0) {
+          const cx = sx / cnt;
+          const cz = sz / cnt;
+          const rawR = Math.max((tMaxX - tMinX) * 0.5, (tMaxZ - tMinZ) * 0.5);
+          const r = Math.max(0.65, Math.min(2.6, rawR * 0.92));
+          this.treeColliders.push({ x: cx, z: cz, r, minY, maxY });
+        }
+      }
+
       // Match animated UV scroll water layers from savana_meta.json
       const scrollKey = scrollMap[objName] ? objName : (scrollMap[obj.parent?.name] ? obj.parent.name : null);
       if (scrollKey && obj.material) {
@@ -359,7 +392,7 @@ export class SavanaWorld {
       {
         ammoKey: 'pistol', amount: 12,
         label: 'Ambil 🔹 Pack Amunisi Pistol (+12)',
-        url: '/models/waepon/pack/shotgun_pack.glb',
+        url: '/models/waepon/pack/pistol_pack.glb',
         targetSize: 0.56, floatY: 0.38, tiltZ: 0.0, color: 0x38bdf8,
       },
       {
@@ -709,11 +742,42 @@ export class SavanaWorld {
     return bestY;
   }
 
+  // Exact uncached ground/bridge/pier height (used for the local player — 1 raycast/frame, zero sinking on slopes!)
+  getExactGroundHeight(x, z) {
+    if (this._isNearBridge(x, z)) {
+      const bridgeY = this._sampleBridgeDeckY(x, z, 24);
+      if (bridgeY !== null && bridgeY > this.waterY - 0.5) {
+        return { y: bridgeY, onStairs: false, onBridge: true };
+      }
+    }
+    const hitY = this._rawTerrainY(x, z, 260);
+    let y = hitY !== null ? hitY : this._heightCache.y;
+    if (y < this.waterY) y = this.waterY;
+    return { y, onStairs: false, onBridge: false };
+  }
+
+  // True when (x, z) is deep lake/river water with NO bridge or pier deck above it!
+  isWaterBlocked(x, z) {
+    // 1. Always allow walking on the 3 arched bridges & the Grand Lake wooden pier!
+    if (this._isNearBridge(x, z)) {
+      const bridgeY = this._sampleBridgeDeckY(x, z, 24);
+      if (bridgeY !== null && bridgeY > this.waterY - 0.25) {
+        return false;
+      }
+    }
+    // 2. Check real underlying terrain height against water level (-2.2m)
+    const rawY = this._rawTerrainY(x, z, 260);
+    if (rawY !== null && rawY < this.waterY + 0.08) {
+      return true;
+    }
+    return false;
+  }
+
   getGroundHeight(x, z) {
-    // Fast spatial cell cache (0.5m cells) — eliminates cache thrashing between player & 11 Goblins!
-    const cx = Math.round(x * 2);
-    const cz = Math.round(z * 2);
-    const key = cx * 4096 + cz;
+    // Fast spatial cell cache (0.25m cells, stride 8192) for enemies & pickups
+    const cx = Math.round(x * 4);
+    const cz = Math.round(z * 4);
+    const key = cx * 8192 + cz;
     const cached = this._spatialHeightCache.get(key);
     if (cached !== undefined) {
       return { y: cached, onStairs: false };
@@ -724,7 +788,7 @@ export class SavanaWorld {
     if (nearBridge) {
       const bridgeY = this._sampleBridgeDeckY(x, z, 24);
       if (bridgeY !== null && bridgeY > this.waterY - 0.5) {
-        if (this._spatialHeightCache.size > 2500) this._spatialHeightCache.clear();
+        if (this._spatialHeightCache.size > 3000) this._spatialHeightCache.clear();
         this._spatialHeightCache.set(key, bridgeY);
         this._heightCache.y = bridgeY;
         this._heightCache.valid = true;
@@ -735,15 +799,38 @@ export class SavanaWorld {
     // 2. Normal terrain / camp / cave floor raycast
     const hitY = this._rawTerrainY(x, z, 260);
     let y = hitY !== null ? hitY : this._heightCache.y;
-    const minWaterFloor = this.waterY - 0.18;
-    if (y < minWaterFloor) y = minWaterFloor;
-    if (this._spatialHeightCache.size > 2500) this._spatialHeightCache.clear();
+    if (y < this.waterY) y = this.waterY;
+    if (this._spatialHeightCache.size > 3000) this._spatialHeightCache.clear();
     this._spatialHeightCache.set(key, y);
     this._heightCache.x = x;
     this._heightCache.z = z;
     this._heightCache.y = y;
     this._heightCache.valid = true;
     return { y, onStairs: false };
+  }
+
+  // Smooth radial trunk collision so characters & enemies slide around Savana trees instead of clipping through!
+  resolveObstacleCollision(pos, entityRadius = 0.45) {
+    const list = this.treeColliders;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (pos.y > c.maxY || pos.y + 1.8 < c.minY) continue;
+      const dx = pos.x - c.x;
+      const dz = pos.z - c.z;
+      const minD = c.r + entityRadius;
+      if (Math.abs(dx) > minD || Math.abs(dz) > minD) continue;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minD * minD) {
+        if (dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) / d;
+          pos.x += dx * push;
+          pos.z += dz * push;
+        } else {
+          pos.x += minD;
+        }
+      }
+    }
   }
 
   detectBiome(x, z) {

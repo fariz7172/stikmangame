@@ -11,6 +11,13 @@ import { PlayerProgression } from './rpg.js';
 import { SkillTreeSystem, SKILL_BRANCHES, SKILL_DEFS } from './skillTree.js';
 import { GoblinEnemyManager, SAVANA_GOBLIN_ZONES } from './enemies.js';
 import { sfx } from './audio.js';
+import {
+  buildSavePayload,
+  saveToLocalStorage,
+  loadFromLocalStorage,
+  clearLocalSave,
+  applyLoadedState,
+} from './saveSystem.js';
 
 // ============================================================================
 // 1. RENDERER, SCENE, LIGHTING & ENVIRONMENT
@@ -66,8 +73,28 @@ let transitionWalkTarget = null;
 let savanaPortalCooldown = 0;
 let currentSavanaBiomeId = '';
 let lastWeaponBeforeHouse = 'none';
+let autoSaveTimer = 0;
+let isResettingSave = false;
+let hasRestoredSave = false;
 const getOutdoorEnv = () => (currentScene === 'savana' ? savana : world);
 const isCombatScene = () => currentScene === 'island' || currentScene === 'savana';
+
+function persistSave() {
+  if (isResettingSave || sceneTransitioning || !activeChar || !hasRestoredSave) return;
+  const payload = buildSavePayload({
+    charId: activeChar.id,
+    currentWeapon,
+    lastWeaponBeforeHouse,
+    sceneName: currentScene,
+    pos: activeChar.root.position,
+    yaw: activeChar.facingAngle,
+    stats,
+    rpg,
+    inventory,
+    skillTree,
+  });
+  saveToLocalStorage(payload);
+}
 
 // ============================================================================
 // 2. GAME STATE & DOM HOOKS
@@ -142,6 +169,7 @@ const ui = {
   mapFastTravel: document.getElementById('map-fast-travel'),
   btnEmoteToggle: document.getElementById('btn-emote-toggle'),
   emotePopover: document.getElementById('emote-popover'),
+  btnResetSave: document.getElementById('btn-reset-save'),
   crosshair: document.getElementById('crosshair'),
   interactPrompt: document.getElementById('interact-prompt'),
   interactText: document.getElementById('interact-text'),
@@ -693,6 +721,7 @@ async function enterHouseHeru() {
   await waitMs(180);
   ui.sceneFade.classList.remove('active');
   sceneTransitioning = false;
+  persistSave();
   showToast('🏠 Selamat datang di dalam Rumah Heru! (Memori Pulau telah dibersihkan)', 'gold');
 }
 
@@ -768,9 +797,10 @@ async function exitHouseHeru() {
   await waitMs(180);
   ui.sceneFade.classList.remove('active');
   sceneTransitioning = false;
+  persistSave();
   showToast('🏡 Kembali ke Pekarangan Rumah Heru! (Memori Interior telah dibersihkan)', 'good');
 }
-async function enterSavanaFromIsland() {
+async function enterSavanaFromIsland(instantRestore = false) {
   if (sceneTransitioning || currentScene !== 'island' || !world || !activeChar) return;
   sceneTransitioning = true;
   exitVehicleIfAny();
@@ -782,22 +812,24 @@ async function enterSavanaFromIsland() {
 
   // 1. Walk smoothly South through the glowing Savana Travel Gate!
   resetCombatState();
-  sfx.doorOpen();
-  const gatePt = world.savanaGate ? world.savanaGate.pos.clone() : new THREE.Vector3(0, 0, 23.0);
-  activeChar.facingAngle = Math.atan2(
-    gatePt.x - activeChar.root.position.x,
-    gatePt.z - activeChar.root.position.z
-  );
-  activeChar.root.rotation.y = activeChar.facingAngle;
-  activeChar.play('Walk', { loop: true, fade: 0.1 });
-  transitionWalkTarget = gatePt;
-  await waitMs(460);
+  if (!instantRestore) {
+    sfx.doorOpen();
+    const gatePt = world.savanaGate ? world.savanaGate.pos.clone() : new THREE.Vector3(0, 0, 23.0);
+    activeChar.facingAngle = Math.atan2(
+      gatePt.x - activeChar.root.position.x,
+      gatePt.z - activeChar.root.position.z
+    );
+    activeChar.root.rotation.y = activeChar.facingAngle;
+    activeChar.play('Walk', { loop: true, fade: 0.1 });
+    transitionWalkTarget = gatePt;
+    await waitMs(460);
 
-  // 2. Smooth cinematic fade while decoding Grand Savana Draco GLB
-  ui.sceneFadeLabel.textContent = '🌿 Memasuki Padang Savana (1.28 km²)...';
-  ui.sceneFade.classList.add('active');
-  await waitMs(380);
-  transitionWalkTarget = null;
+    // 2. Smooth cinematic fade while decoding Grand Savana Draco GLB
+    ui.sceneFadeLabel.textContent = '🌿 Memasuki Padang Savana (1.28 km²)...';
+    ui.sceneFade.classList.add('active');
+    await waitMs(380);
+    transitionWalkTarget = null;
+  }
 
   // 3. TRUE VRAM CLEANUP: dispose Pekarangan Rumah Heru, enemies & clones
   unmountIslandEnemies();
@@ -876,12 +908,16 @@ async function enterSavanaFromIsland() {
     mp.sendState(activeChar, currentWeapon);
   }
   savanaPortalCooldown = 2.2;
-  sfx.wave();
-
-  await waitMs(180);
+  if (!instantRestore) {
+    sfx.wave();
+    await waitMs(180);
+  }
   ui.sceneFade.classList.remove('active');
   sceneTransitioning = false;
-  showToast('🌾 Selamat datang di Grand Savana (1.28 km²)! Tekan E di Gapura untuk pulang • Shift untuk lari cepat!', 'good');
+  persistSave();
+  if (!instantRestore) {
+    showToast('🌾 Selamat datang di Grand Savana (1.28 km²)! Tekan E di Gapura untuk pulang • Shift untuk lari cepat!', 'good');
+  }
 }
 
 async function exitSavanaToIsland() {
@@ -970,6 +1006,7 @@ async function exitSavanaToIsland() {
   await waitMs(180);
   ui.sceneFade.classList.remove('active');
   sceneTransitioning = false;
+  persistSave();
   showToast('🏡 Kembali ke Pekarangan Rumah Heru! (Memori Savana telah dibersihkan)', 'good');
 }
 let manualPreviewLock = false;
@@ -1159,7 +1196,55 @@ async function initCharacters() {
   setActiveCharacter('heru', true);
   populateAnimDrawer();
   mountIslandEnemies();
-  syncRpgUI();
+
+  // Restore saved progress from localStorage if available!
+  const saved = loadFromLocalStorage();
+  if (saved) {
+    applyLoadedState(saved, { rpg, skillTree, inventory, stats });
+    lastWeaponBeforeHouse = saved.lastWeaponBeforeHouse || 'none';
+    setActiveCharacter(saved.charId || 'heru', true);
+    if (world) world.syncPickupsWithInventory(inventory);
+    if (saved.currentWeapon && saved.currentWeapon !== 'none' && inventory.hasWeapon(saved.currentWeapon) && inventory.isWeaponUsable(saved.currentWeapon)) {
+      setWeapon(saved.currentWeapon, true);
+    }
+    syncBowArrowVisuals();
+    renderInventoryUI();
+    syncStatsUI();
+    syncRpgUI(true);
+
+    if (saved.sceneName === 'savana') {
+      await enterSavanaFromIsland(true);
+      if (savana && saved.pos) {
+        const sx = Math.max(-590, Math.min(590, Number(saved.pos.x) || 0));
+        const sz = Math.max(-590, Math.min(590, Number(saved.pos.z) || 232));
+        const sy = savana.getGroundHeight(sx, sz).y;
+        activeChar.root.position.set(sx, sy, sz);
+        activeChar.facingAngle = Number(saved.yaw) || Math.PI;
+        activeChar.root.rotation.y = activeChar.facingAngle;
+        camState.targetPos.set(sx, sy + 1.0, sz);
+        sun.target.position.copy(activeChar.root.position);
+        sun.position.copy(activeChar.root.position).add(new THREE.Vector3(55, 92, 48));
+        refreshSavanaMaps(false);
+      }
+    } else if (saved.sceneName === 'island' && saved.pos && world) {
+      let ix = Number(saved.pos.x) || -1.4;
+      let iz = Number(saved.pos.z) || 2.2;
+      const dist = Math.hypot(ix, iz);
+      if (dist > 22.5 && !(Math.abs(ix) < 2.2 && iz > 18 && iz < 24)) {
+        ix *= 22.5 / dist;
+        iz *= 22.5 / dist;
+      }
+      const iy = world.getGroundHeight(ix, iz).y;
+      activeChar.root.position.set(ix, iy, iz);
+      activeChar.facingAngle = Number(saved.yaw) || Math.PI;
+      activeChar.root.rotation.y = activeChar.facingAngle;
+      camState.targetPos.set(ix, iy + 0.85, iz);
+    }
+    showToast(`💾 Progress dimuat! (Lv.${rpg.level} • ${activeChar.displayName})`, 'good');
+  } else {
+    syncRpgUI();
+  }
+  hasRestoredSave = true;
 
   // Connect real-time WebSocket multiplayer!
   mp = new MultiplayerClient(scene, {
@@ -2847,7 +2932,15 @@ ui.invModal.addEventListener('click', (e) => {
 });
 if (ui.btnAnimDrawer) ui.btnAnimDrawer.addEventListener('click', () => ui.animDrawer && ui.animDrawer.classList.toggle('hidden'));
 if (ui.btnCloseDrawer) ui.btnCloseDrawer.addEventListener('click', () => ui.animDrawer && ui.animDrawer.classList.add('hidden'));
-ui.btnHelp.addEventListener('click', () => ui.helpModal.classList.toggle('hidden'));
+if (ui.btnResetSave) {
+  ui.btnResetSave.addEventListener('click', () => {
+    if (!confirm('Hapus semua data save & mulai permainan dari awal?')) return;
+    isResettingSave = true;
+    clearLocalSave();
+    location.reload();
+  });
+}
+if (ui.btnHelp) ui.btnHelp.addEventListener('click', () => ui.helpModal.classList.toggle('hidden'));
 ui.btnCloseHelp.addEventListener('click', () => ui.helpModal.classList.add('hidden'));
 ui.helpModal.addEventListener('click', (e) => {
   if (e.target === ui.helpModal) ui.helpModal.classList.add('hidden');
@@ -3323,11 +3416,22 @@ function animate() {
     fpsAcc = 0;
   }
 
+  autoSaveTimer += dt;
+  if (autoSaveTimer >= 4.0) {
+    autoSaveTimer = 0;
+    persistSave();
+  }
+
   renderer.render(scene, camera);
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') persistSave();
+});
+
 // Clean GPU teardown on page unload
 window.addEventListener('beforeunload', () => {
+  persistSave();
   if (mp) mp.dispose();
   unmountIslandEnemies();
   for (const c of clonedNpcs) c.dispose();

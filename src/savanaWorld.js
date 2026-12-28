@@ -343,7 +343,8 @@ export class SavanaWorld {
     }
     if (meta.biomes?.grand_lake?.pier_blender) {
       const [px, py] = meta.biomes.grand_lake.pier_blender;
-      this.bridgeZones.push({ x: px, z: -py, rSq: 36 * 36 });
+      // Generous radius covers the entire wooden lake pier & T-dock out over the lake!
+      this.bridgeZones.push({ x: px, z: -py, rSq: 75 * 75 });
     }
 
     // Find a clean, flat, dry Savana Plains spawn right in front of the Return Gate!
@@ -689,14 +690,15 @@ export class SavanaWorld {
     return null;
   }
 
-  _sampleBridgeDeckY(x, z, fromY = 260) {
+  _sampleBridgeDeckY(x, z, fromY = 24) {
     if (this.bridgeDeckMeshes.length === 0 || !this._isNearBridge(x, z)) return null;
-    const probeOffsets = [[0, 0], [0.34, 0], [-0.34, 0], [0, 0.34], [0, -0.34]];
+    const probeOffsets = [[0, 0], [0.38, 0], [-0.38, 0], [0, 0.38], [0, -0.38]];
     let bestY = null;
     for (const [ox, oz] of probeOffsets) {
       this._rayOrigin.set(x + ox, fromY, z + oz);
       this._raycaster.set(this._rayOrigin, this._rayDown);
-      this._raycaster.far = 16;
+      // Reach from +24 down to -10 so low lake piers & bridge ramps are ALWAYS hit!
+      this._raycaster.far = 34;
       const hits = this._raycaster.intersectObjects(this.bridgeDeckMeshes, false);
       if (hits.length > 0) {
         const y = hits[0].point.y;
@@ -717,11 +719,11 @@ export class SavanaWorld {
       return { y: cached, onStairs: false };
     }
 
-    // 1. Check bridge deck planks ONLY when actually near one of the 3 bridges or fishing pier!
+    // 1. Check bridge & lake pier deck planks ONLY when actually near one of the 3 bridges or fishing pier!
     const nearBridge = this._isNearBridge(x, z);
     if (nearBridge) {
-      const bridgeY = this._sampleBridgeDeckY(x, z, 18);
-      if (bridgeY !== null && bridgeY > this.waterY - 0.1) {
+      const bridgeY = this._sampleBridgeDeckY(x, z, 24);
+      if (bridgeY !== null && bridgeY > this.waterY - 0.5) {
         if (this._spatialHeightCache.size > 2500) this._spatialHeightCache.clear();
         this._spatialHeightCache.set(key, bridgeY);
         this._heightCache.y = bridgeY;

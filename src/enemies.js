@@ -205,6 +205,7 @@ export class GoblinEnemyManager {
       stateTimer: 0,
       patrolTarget: zone.pos.clone(),
       patrolWait: 0.8 + Math.random() * 1.5,
+      tauntCooldown: 0,
       attackCooldown: 0.5,
       slamCooldownTimer: 2.2 + Math.random() * 2.5,
       shockwaveCooldown: 7.5,
@@ -372,6 +373,7 @@ export class GoblinEnemyManager {
     enemy.stateTimer = 0;
     enemy.patrolWait = 1.0;
     enemy.hitFired = false;
+    enemy.tauntCooldown = 0;
     enemy.attackCooldown = 0.8;
     enemy.slamCooldownTimer = 2.8 + Math.random() * 2.5;
     enemy.shockwaveCooldown = 7.5;
@@ -437,6 +439,7 @@ export class GoblinEnemyManager {
       }
 
       if (en.showBarTimer > 0) en.showBarTimer = Math.max(0, en.showBarTimer - dt);
+      if (en.tauntCooldown > 0) en.tauntCooldown = Math.max(0, en.tauntCooldown - dt);
       if (en.attackCooldown > 0) en.attackCooldown = Math.max(0, en.attackCooldown - dt);
       if (en.slamCooldownTimer > 0) en.slamCooldownTimer = Math.max(0, en.slamCooldownTimer - dt);
       if (en.shockwaveCooldown > 0) en.shockwaveCooldown = Math.max(0, en.shockwaveCooldown - dt);
@@ -494,16 +497,7 @@ export class GoblinEnemyManager {
 
       const distFromHome = Math.hypot(en.root.position.x - en.zone.pos.x, en.root.position.z - en.zone.pos.z);
 
-      // State: HIT STAGGER
-      if (en.state === 'hit') {
-        en.stateTimer += dt;
-        if (en.stateTimer >= 0.42) {
-          en.state = playerTargetable && distToPlayer < en.aggroRange + 4.0 ? 'chase' : 'patrol';
-          en.stateTimer = 0;
-          this._playAnim(en, en.state === 'chase' ? 'Run' : 'Walk', { loop: true, fade: 0.12 });
-        }
-      }
-      // Check Boss Phase 2 Rage trigger (≤ 60% HP)
+      // Independent Boss Phase 2 Rage trigger (≤ 60% HP) — kept ABOVE the state chain so it never breaks else-if!
       if (en.tier === 'boss' && en.alive && !en.phase2 && en.hp <= en.maxHp * 0.60) {
         en.phase2 = true;
         en.speed *= 1.15;
@@ -516,6 +510,15 @@ export class GoblinEnemyManager {
         if (callbacks.onBossPhase2) callbacks.onBossPhase2(en);
       }
 
+      // State: HIT STAGGER (unbroken if / else if / else chain!)
+      if (en.state === 'hit') {
+        en.stateTimer += dt;
+        if (en.stateTimer >= 0.42) {
+          en.state = playerTargetable && distToPlayer < en.aggroRange + 4.0 ? 'chase' : 'patrol';
+          en.stateTimer = 0;
+          this._playAnim(en, en.state === 'chase' ? 'Run' : 'Walk', { loop: true, fade: 0.10, forceRestart: true });
+        }
+      }
       // State: TAUNT (brief battle cry before charging — guaranteed clean exit!)
       else if (en.state === 'taunt') {
         if (!en.root.visible) en.root.visible = true;
@@ -762,11 +765,17 @@ export class GoblinEnemyManager {
       // State: PATROL
       else {
         if (playerTargetable && playerPos && distToPlayer < en.aggroRange) {
-          en.state = 'taunt';
-          en.stateTimer = 0;
           en.showBarTimer = 6.0;
-          this._playAnim(en, 'Taunt', { loop: false, forceRestart: true, fade: 0.08, timeScale: 1.35, clampWhenFinished: true });
-          if (callbacks.onEnemyAggro) callbacks.onEnemyAggro(en);
+          en.stateTimer = 0;
+          if (en.tauntCooldown <= 0) {
+            en.state = 'taunt';
+            en.tauntCooldown = 12.0; // Never spam/loop Taunt back-to-back!
+            this._playAnim(en, 'Taunt', { loop: false, forceRestart: true, fade: 0.08, timeScale: 1.35, clampWhenFinished: true });
+            if (callbacks.onEnemyAggro) callbacks.onEnemyAggro(en);
+          } else {
+            en.state = 'chase';
+            this._playAnim(en, 'Run', { loop: true, fade: 0.10, forceRestart: true });
+          }
         } else {
           const toTarget = this._tmpDir.set(en.patrolTarget.x - en.root.position.x, 0, en.patrolTarget.z - en.root.position.z);
           const dPat = toTarget.length();

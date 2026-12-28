@@ -140,6 +140,8 @@ const ui = {
   savanaFullmapCanvas: document.getElementById('savana-fullmap-canvas'),
   mapCoordText: document.getElementById('map-coord-text'),
   mapFastTravel: document.getElementById('map-fast-travel'),
+  btnEmoteToggle: document.getElementById('btn-emote-toggle'),
+  emotePopover: document.getElementById('emote-popover'),
   crosshair: document.getElementById('crosshair'),
   interactPrompt: document.getElementById('interact-prompt'),
   interactText: document.getElementById('interact-text'),
@@ -374,6 +376,7 @@ function refreshSavanaMaps(forceFull = false) {
     playerYaw: activeChar.facingAngle,
     returnGatePos: savana.returnGate?.pos,
     enemies: enemyManager ? enemyManager.getLivingEnemies() : [],
+    pickups: savana.pickups || [],
   });
   if (isFullOpen && ui.mapCoordText) {
     const p = activeChar.root.position;
@@ -2217,8 +2220,18 @@ function findNearestInteractable() {
     return best;
   }
 
-  // Grand Savana Open-World Interactions (Hometown Return Gate!)
+  // Grand Savana Open-World Interactions (Random Ammo Packs & Hometown Return Gate!)
   if (currentScene === 'savana' && savana) {
+    for (const pk of savana.pickups) {
+      if (!pk.available) continue;
+      const d = Math.hypot(p.x - pk.pos.x, p.z - pk.pos.z);
+      if (d < 2.65 && d < bestD) {
+        bestD = d;
+        best = { type: 'pickup', target: pk, label: pk.label };
+      }
+    }
+    if (best && best.type === 'pickup') return best;
+
     if (savana.returnGate) {
       const g = savana.returnGate.pos;
       const dGate = Math.hypot(p.x - g.x, p.z - g.z);
@@ -2392,7 +2405,8 @@ function triggerInteract() {
     return;
   }
 
-  if (it.type === 'pickup' && world) {
+  const pickupEnv = getOutdoorEnv();
+  if (it.type === 'pickup' && pickupEnv) {
     const pk = it.target;
     resetCombatState();
     activeChar.facingAngle = Math.atan2(pk.pos.x - activeChar.root.position.x, pk.pos.z - activeChar.root.position.z);
@@ -2402,8 +2416,8 @@ function triggerInteract() {
     if (pk.kind === 'weapon') {
       res = inventory.pickupWeapon(pk.weaponId);
       if (res.ok) {
-        world.collectPickup(pk);
-        world.spawnParticles(pk.pos.clone().add(new THREE.Vector3(0, 0.55, 0)), pk.color, 18, 4.0, 0.09);
+        pickupEnv.collectPickup(pk);
+        pickupEnv.spawnParticles(pk.pos.clone().add(new THREE.Vector3(0, 0.55, 0)), pk.color, 18, 4.0, 0.09);
         sfx.harvest();
         syncBowArrowVisuals();
         addScore(25, res.message, 'gold');
@@ -2417,8 +2431,8 @@ function triggerInteract() {
     } else if (pk.kind === 'ammo') {
       res = inventory.pickupAmmo(pk.ammoKey, pk.amount);
       if (res.ok) {
-        world.collectPickup(pk);
-        world.spawnParticles(pk.pos.clone().add(new THREE.Vector3(0, 0.45, 0)), pk.color, 14, 3.6, 0.08);
+        pickupEnv.collectPickup(pk);
+        pickupEnv.spawnParticles(pk.pos.clone().add(new THREE.Vector3(0, 0.45, 0)), pk.color, 14, 3.6, 0.08);
         sfx.reload();
         syncBowArrowVisuals();
         addScore(10, res.message, 'good');
@@ -2598,6 +2612,10 @@ window.addEventListener('keydown', (e) => {
     if (!ui.invModal.classList.contains('hidden')) toggleInventoryModal(false);
     if (ui.skillModal && !ui.skillModal.classList.contains('hidden')) toggleSkillModal(false);
     if (ui.savanaMapModal && !ui.savanaMapModal.classList.contains('hidden')) toggleSavanaMapModal(false);
+    if (ui.emotePopover && !ui.emotePopover.classList.contains('hidden')) {
+      ui.emotePopover.classList.add('hidden');
+      if (ui.btnEmoteToggle) ui.btnEmoteToggle.classList.remove('open');
+    }
     if (!ui.helpModal.classList.contains('hidden')) ui.helpModal.classList.add('hidden');
     return;
   }
@@ -2835,10 +2853,29 @@ ui.helpModal.addEventListener('click', (e) => {
   if (e.target === ui.helpModal) ui.helpModal.classList.add('hidden');
 });
 renderInventoryUI();
+if (ui.btnEmoteToggle && ui.emotePopover) {
+  ui.btnEmoteToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = ui.emotePopover.classList.toggle('hidden');
+    ui.btnEmoteToggle.classList.toggle('open', !isHidden);
+  });
+  document.addEventListener('click', (e) => {
+    if (
+      !ui.emotePopover.classList.contains('hidden')
+      && !ui.emotePopover.contains(e.target)
+      && !ui.btnEmoteToggle.contains(e.target)
+    ) {
+      ui.emotePopover.classList.add('hidden');
+      ui.btnEmoteToggle.classList.remove('open');
+    }
+  });
+}
 document.querySelectorAll('.emote-btn[data-emote]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const em = btn.dataset.emote;
     triggerDirectAnim(em);
+    if (ui.emotePopover) ui.emotePopover.classList.add('hidden');
+    if (ui.btnEmoteToggle) ui.btnEmoteToggle.classList.remove('open');
     if (em === 'Angry') showToast('💢 Marah! Wajah memerah + tanda !', 'hot');
     else if (em === 'Sad') showToast('😢 Sedih! Air mata 3D aktif');
     else if (em === 'Sleep') showToast('😴 Tidur (Kelopak mata ◡ ◡)');
@@ -3225,7 +3262,7 @@ function animate() {
     );
   }
   if (savana) {
-    savana.update(dt, null, enemyManager ? enemyManager.getLivingEnemies() : null);
+    savana.update(dt, null, enemyManager ? enemyManager.getLivingEnemies() : null, activeChar ? activeChar.root.position : null);
     if (activeChar && currentScene === 'savana') {
       // Keep crisp dynamic directional shadows tracking player across the 1.28 km world (snapped every 2m to avoid jitter!)
       if (activeChar.root.position.distanceToSquared(sun.target.position) > 4.0) {

@@ -1,15 +1,20 @@
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Stikman Island 3D — Heru &amp; Kapten Iqbal</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%230ea5e9'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34'%3E🎮%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%230ea5e9'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34'%3E🎮%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+    rel="stylesheet" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
+
 <body>
   <div id="game-container"></div>
 
@@ -29,19 +34,24 @@
   <!-- Minimalist Top-Left HUD: Character Name, Health & EXP only -->
   <div id="hud-top-left" class="hud-panel hud-minimal">
     <div class="rpg-panel">
-      <div class="rpg-name-row" id="char-name-toggle" title="Klik atau tekan Tab untuk ganti karakter (Heru ⇄ Kapten Iqbal)">
+      <div class="rpg-name-row" id="char-name-toggle"
+        title="Klik atau tekan Tab untuk ganti karakter (Heru ⇄ Kapten Iqbal)">
         <span id="player-char-dot" class="char-dot heru-dot"></span>
         <span id="player-char-name" class="player-char-name">Heru</span>
         <span id="player-lv-badge" class="lv-badge">Lv. 1</span>
       </div>
       <div class="rpg-bar-row">
         <span class="rpg-lbl hp">HP</span>
-        <div class="rpg-track"><div id="player-hp-fill" class="rpg-fill hp" style="width:100%"></div></div>
+        <div class="rpg-track">
+          <div id="player-hp-fill" class="rpg-fill hp" style="width:100%"></div>
+        </div>
         <span id="player-hp-text" class="rpg-val">100/100</span>
       </div>
       <div class="rpg-bar-row">
         <span class="rpg-lbl exp">EXP</span>
-        <div class="rpg-track exp"><div id="player-exp-fill" class="rpg-fill exp" style="width:0%"></div></div>
+        <div class="rpg-track exp">
+          <div id="player-exp-fill" class="rpg-fill exp" style="width:0%"></div>
+        </div>
         <span id="player-exp-text" class="rpg-val">0/100</span>
       </div>
     </div>
@@ -50,8 +60,10 @@
   <!-- Top-Right Controls -->
   <div id="hud-top-right">
     <button id="btn-map" class="icon-btn map-accent hidden" title="Buka Peta Savana (M)">🗺️ Peta</button>
-    <button id="btn-skill-tree" class="icon-btn skill-accent" title="Buka Skill Tree Senjata (K)">🌳 Skill <span id="sp-count-badge" class="sp-mini-badge hidden">0</span></button>
-    <button id="btn-inventory" class="icon-btn gold-accent" title="Buka Tas / Inventory (I)">🎒 Tas <span id="inv-count-badge" class="inv-mini-badge">0</span></button>
+    <button id="btn-skill-tree" class="icon-btn skill-accent" title="Buka Skill Tree Senjata (K)">🌳 Skill <span
+        id="sp-count-badge" class="sp-mini-badge hidden">0</span></button>
+    <button id="btn-inventory" class="icon-btn gold-accent" title="Buka Tas / Inventory (I)">🎒 Tas <span
+        id="inv-count-badge" class="inv-mini-badge">0</span></button>
     <button id="btn-help" class="icon-btn" title="Bantuan Kontrol">❓ Kontrol</button>
   </div>
 
@@ -112,26 +124,31 @@
 
     <div class="action-divider"></div>
 
-    <div class="action-group">
-      <div class="group-label">EKSPRESI &amp; FX</div>
-      <div class="btn-row">
-        <button class="slot-btn emote-btn" data-emote="Wave" title="Menyapa">
-          <span class="slot-key">4</span><span class="slot-ico">👋</span><span class="slot-txt">Sapa</span>
-        </button>
-        <button class="slot-btn emote-btn hot" data-emote="Angry" title="Marah (Wajah Merah + !)">
-          <span class="slot-key">5</span><span class="slot-ico">💢</span><span class="slot-txt">Marah</span>
-        </button>
-        <button class="slot-btn emote-btn" data-emote="Sad" title="Sedih (Air Mata 3D)">
-          <span class="slot-key">6</span><span class="slot-ico">😢</span><span class="slot-txt">Sedih</span>
-        </button>
-        <button class="slot-btn emote-btn" data-emote="Surprised" title="Kaget">
-          <span class="slot-key">7</span><span class="slot-ico">😲</span><span class="slot-txt">Kaget</span>
-        </button>
-        <button class="slot-btn emote-btn" data-emote="Sleep" title="Tidur (Mata Terpejam)">
-          <span class="slot-key">8</span><span class="slot-ico">😴</span><span class="slot-txt">Tidur</span>
-        </button>
-        <button class="slot-btn emote-btn" data-emote="Death" title="Mati / KO (Mata X X)">
-          <span class="slot-key">9</span><span class="slot-ico">💀</span><span class="slot-txt">KO</span>
+    <div class="action-group emote-group">
+      <div class="group-label">EKSPRESI</div>
+      <div class="emote-trigger-wrap">
+        <div id="emote-popover" class="emote-popover hidden">
+          <button class="slot-btn emote-btn" data-emote="Wave" title="Menyapa (4)">
+            <span class="slot-key">4</span><span class="slot-ico">👋</span><span class="slot-txt">Sapa</span>
+          </button>
+          <button class="slot-btn emote-btn hot" data-emote="Angry" title="Marah (5)">
+            <span class="slot-key">5</span><span class="slot-ico">💢</span><span class="slot-txt">Marah</span>
+          </button>
+          <button class="slot-btn emote-btn" data-emote="Sad" title="Sedih (6)">
+            <span class="slot-key">6</span><span class="slot-ico">😢</span><span class="slot-txt">Sedih</span>
+          </button>
+          <button class="slot-btn emote-btn" data-emote="Surprised" title="Kaget (7)">
+            <span class="slot-key">7</span><span class="slot-ico">😲</span><span class="slot-txt">Kaget</span>
+          </button>
+          <button class="slot-btn emote-btn" data-emote="Sleep" title="Tidur (8)">
+            <span class="slot-key">8</span><span class="slot-ico">😴</span><span class="slot-txt">Tidur</span>
+          </button>
+          <button class="slot-btn emote-btn" data-emote="Death" title="Mati / KO (9)">
+            <span class="slot-key">9</span><span class="slot-ico">💀</span><span class="slot-txt">KO</span>
+          </button>
+        </div>
+        <button id="btn-emote-toggle" class="slot-btn emote-toggle-btn" title="Buka semua ekspresi / emote">
+          <span class="slot-ico">😊</span><span class="slot-txt">Emote</span>
         </button>
       </div>
     </div>
@@ -143,7 +160,8 @@
       <div class="drawer-header">
         <div>
           <h3>🗺️ Peta Grand Savana (1.28 × 1.28 km)</h3>
-          <span class="drawer-sub" id="map-coord-text">Posisi: X 0, Z 0 • Panah biru = posisi &amp; arah hadap • Titik merah = Goblin</span>
+          <span class="drawer-sub" id="map-coord-text">Posisi: X 0, Z 0 • Panah biru = posisi &amp; arah hadap • Titik
+            merah = Goblin</span>
         </div>
         <button id="btn-close-map" class="close-x">✕</button>
       </div>
@@ -154,6 +172,7 @@
         <span><i class="dot-player"></i> Kamu</span>
         <span><i class="dot-enemy"></i> Goblin</span>
         <span><i class="dot-boss"></i> Boss Goa</span>
+        <span><i class="dot-ammo"></i> Amunisi</span>
         <span><i class="dot-bridge"></i> Jembatan</span>
       </div>
       <div id="map-fast-travel" class="map-fast-travel"></div>
@@ -187,7 +206,8 @@
         </div>
         <div class="skill-header-right">
           <span id="skill-modal-sp" class="skill-sp-box">✨ 0 Skill Point</span>
-          <button id="btn-reset-skills" class="skill-reset-btn" title="Kembalikan semua Skill Point secara gratis">🔄 Reset</button>
+          <button id="btn-reset-skills" class="skill-reset-btn" title="Kembalikan semua Skill Point secara gratis">🔄
+            Reset</button>
           <button id="btn-close-skill" class="close-x">✕</button>
         </div>
       </div>
@@ -203,24 +223,40 @@
         <button id="btn-close-help" class="close-x">✕</button>
       </div>
       <div class="help-grid">
-        <div><kbd>W A S D</kbd> / Panah</div><div>Berjalan / Kemudi Kendaraan</div>
-        <div><kbd>Shift</kbd> + Gerak</div><div>Berlari kencang</div>
-        <div><kbd>Space</kbd></div><div>Melompat</div>
-        <div><kbd>Drag Mouse</kbd> + Scroll</div><div>Putar kamera &amp; zoom</div>
-        <div><kbd>Klik Kiri</kbd> / <kbd>F</kbd></div><div>Pukul / Tebas / Tembak (Kombo + Buffering)</div>
-        <div><kbd>E</kbd></div><div>Ambil Senjata &amp; Pack Amunisi, Masuk Rumah, Tebang Pohon, Panen, Naik Kendaraan</div>
-        <div><kbd>I</kbd> / <kbd>B</kbd></div><div>Buka / Tutup Tas Inventory (Cek Durability, Amunisi &amp; Perbaiki Pedang)</div>
-        <div><kbd>K</kbd></div><div>Buka / Tutup <b>Skill Tree</b> (Upgrade Pedang, Shotgun, Pistol/AK-43/Panah!)</div>
-        <div><kbd>X</kbd></div><div>Aktifkan <b>Skill Ultimate Senjata</b> (Tebasan Badai Area / Super Shell / Tembakan Kipas)</div>
-        <div><kbd>H</kbd></div><div>Makan 1 🌾 Hasil Panen (+35 HP) • Tidur di Kasur untuk HP Penuh!</div>
-        <div><kbd>Tab</kbd></div><div>Ganti karakter (Heru ⇄ Kapten Iqbal)</div>
-        <div><kbd>0</kbd> <kbd>G</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>Q</kbd> <kbd>3</kbd> <kbd>R</kbd></div><div>Tinju, Pedang, Pistol, Shotgun, AK-43 (30 Mag), Panah, Reload</div>
-        <div><kbd>4</kbd> – <kbd>9</kbd></div><div>Emote: Sapa, Marah (💢), Sedih (😢), Kaget, Tidur (😴), KO (💀)</div>
+        <div><kbd>W A S D</kbd> / Panah</div>
+        <div>Berjalan / Kemudi Kendaraan</div>
+        <div><kbd>Shift</kbd> + Gerak</div>
+        <div>Berlari kencang</div>
+        <div><kbd>Space</kbd></div>
+        <div>Melompat</div>
+        <div><kbd>Drag Mouse</kbd> + Scroll</div>
+        <div>Putar kamera &amp; zoom</div>
+        <div><kbd>Klik Kiri</kbd> / <kbd>F</kbd></div>
+        <div>Pukul / Tebas / Tembak (Kombo + Buffering)</div>
+        <div><kbd>E</kbd></div>
+        <div>Ambil Senjata &amp; Pack Amunisi, Masuk Rumah, Tebang Pohon, Panen, Naik Kendaraan</div>
+        <div><kbd>I</kbd> / <kbd>B</kbd></div>
+        <div>Buka / Tutup Tas Inventory (Cek Durability, Amunisi &amp; Perbaiki Pedang)</div>
+        <div><kbd>K</kbd></div>
+        <div>Buka / Tutup <b>Skill Tree</b> (Upgrade Pedang, Shotgun, Pistol/AK-43/Panah!)</div>
+        <div><kbd>X</kbd></div>
+        <div>Aktifkan <b>Skill Ultimate Senjata</b> (Tebasan Badai Area / Super Shell / Tembakan Kipas)</div>
+        <div><kbd>H</kbd></div>
+        <div>Makan 1 🌾 Hasil Panen (+35 HP) • Tidur di Kasur untuk HP Penuh!</div>
+        <div><kbd>Tab</kbd></div>
+        <div>Ganti karakter (Heru ⇄ Kapten Iqbal)</div>
+        <div><kbd>0</kbd> <kbd>G</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>Q</kbd> <kbd>3</kbd> <kbd>R</kbd></div>
+        <div>Tinju, Pedang, Pistol, Shotgun, AK-43 (30 Mag), Panah, Reload</div>
+        <div><kbd>4</kbd> – <kbd>9</kbd></div>
+        <div>Emote: Sapa, Marah (💢), Sedih (😢), Kaget, Tidur (😴), KO (💀)</div>
       </div>
-      <p class="help-tip">💡 <b>Pekarangan Rumah Heru</b> adalah zona aman awal! Masuk Rumah Heru (<kbd>E</kbd>), panen kebun samping rumah, latihan tembak di halaman belakang, atau ambil senjata &amp; amunisi di kanopi kanan lalu cek <b>Tas (<kbd>I</kbd>)</b> dan <b>Skill Tree (<kbd>K</kbd>)</b>!</p>
+      <p class="help-tip">💡 <b>Pekarangan Rumah Heru</b> adalah zona aman awal! Masuk Rumah Heru (<kbd>E</kbd>), panen
+        kebun samping rumah, latihan tembak di halaman belakang, atau ambil senjata &amp; amunisi di kanopi kanan lalu
+        cek <b>Tas (<kbd>I</kbd>)</b> dan <b>Skill Tree (<kbd>K</kbd>)</b>!</p>
     </div>
   </div>
 
   <script type="module" src="/src/main.js"></script>
 </body>
+
 </html>

@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { createFlyingArrow3D } from './character.js';
+import { createFlyingArrow3D, loadCachedGLTF } from './character.js';
 
 const savanaDraco = new DRACOLoader();
 savanaDraco.setDecoderPath('/draco/');
@@ -348,6 +348,161 @@ export class SavanaWorld {
 
     // Find a clean, flat, dry Savana Plains spawn right in front of the Return Gate!
     this._placeReturnGateAndSpawn();
+
+    // Spawn 14 random glowing 3D ammo packs across all 5 Savana biomes!
+    this._buildRandomAmmoPickups();
+  }
+
+  _rollAmmoSpec() {
+    const types = [
+      {
+        ammoKey: 'pistol', amount: 12,
+        label: 'Ambil 🔹 Pack Amunisi Pistol (+12)',
+        url: '/models/waepon/pack/shotgun_pack.glb',
+        targetSize: 0.56, floatY: 0.38, tiltZ: 0.0, color: 0x38bdf8,
+      },
+      {
+        ammoKey: 'shotgun', amount: 6,
+        label: 'Ambil 🔸 Pack Amunisi Shotgun (+6)',
+        url: '/models/waepon/pack/shotgun_pack.glb',
+        targetSize: 0.66, floatY: 0.40, tiltZ: 0.0, color: 0xf97316,
+      },
+      {
+        ammoKey: 'ak43', amount: 30,
+        label: 'Ambil 🔥 Pack Amunisi AK-43 (+30)',
+        url: '/models/waepon/pack/shotgun_pack.glb',
+        targetSize: 0.62, floatY: 0.39, tiltZ: 0.0, color: 0xa855f7,
+      },
+      {
+        ammoKey: 'bow', amount: 10,
+        label: 'Ambil 🏹 Quiver Anak Panah (+10)',
+        url: '/models/waepon/pack/panah.glb',
+        targetSize: 0.78, floatY: 0.46, tiltZ: 0.12, color: 0x10b981,
+      },
+    ];
+    return types[Math.floor(Math.random() * types.length)];
+  }
+
+  _pickRandomDrySpot(zoneHint = null) {
+    // Biased random regions covering all 5 Savana biomes + near spawn!
+    const zones = [
+      { cx: 0, cz: 215, r: 42 },      // Padang Savana near spawn
+      { cx: 32, cz: 135, r: 65 },     // Central Savana & Bridge 2
+      { cx: -35, cz: 290, r: 75 },    // Southern Savana plains
+      { cx: 145, cz: -25, r: 65 },    // Lake shore & pier
+      { cx: 175, cz: -83, r: 22 },    // Lake Oasis Island
+      { cx: -275, cz: 185, r: 110 },  // Forest Biome
+      { cx: -255, cz: -145, r: 65 },  // Cave Approach
+      { cx: 88, cz: -310, r: 70 },    // Waterfall & Cliffs approach
+    ];
+    for (let attempt = 0; attempt < 18; attempt++) {
+      const z = zoneHint && attempt < 8 ? zoneHint : zones[Math.floor(Math.random() * zones.length)];
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.sqrt(Math.random()) * z.r;
+      const x = Math.max(-560, Math.min(560, z.cx + Math.cos(ang) * rad));
+      const pz = Math.max(-560, Math.min(560, z.cz + Math.sin(ang) * rad));
+      const y = this.getGroundHeight(x, pz).y;
+      if (y > this.waterY + 0.55 && y < 65) {
+        return new THREE.Vector3(x, y, pz);
+      }
+    }
+    return new THREE.Vector3(this.spawnPos.x + (Math.random() - 0.5) * 18, this.spawnPos.y, this.spawnPos.z - 14 - Math.random() * 14);
+  }
+
+  _buildRandomAmmoPickups() {
+    this._ammoRingGeo = new THREE.RingGeometry(0.46, 0.66, 20);
+    this._ammoPlinthGeo = new THREE.CylinderGeometry(0.40, 0.48, 0.10, 12);
+    this._ammoPlinthMat = makeMat(0x78350f, 0.85);
+    this.ownedObjects.push();
+
+    // Ensure 2 guaranteed visible starter packs right near spawn, then 12 spread randomly across all 5 biomes!
+    const hints = [
+      { cx: this.spawnPos.x - 9, cz: this.spawnPos.z - 14, r: 7 },
+      { cx: this.spawnPos.x + 11, cz: this.spawnPos.z - 18, r: 7 },
+      null, null, null, null, null, null, null, null, null, null, null, null,
+    ];
+
+    hints.forEach((hint, i) => {
+      const spec = this._rollAmmoSpec();
+      const pos = this._pickRandomDrySpot(hint);
+      const root = new THREE.Group();
+      root.position.copy(pos);
+
+      const plinth = new THREE.Mesh(this._ammoPlinthGeo, this._ammoPlinthMat);
+      plinth.position.y = 0.05;
+      plinth.receiveShadow = true;
+      root.add(plinth);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: spec.color, transparent: true, opacity: 0.78, side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(this._ammoRingGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      root.add(ring);
+
+      const spinner = new THREE.Group();
+      spinner.position.y = spec.floatY;
+      root.add(spinner);
+
+      this.group.add(root);
+
+      const entry = {
+        id: `sav_ammo_${i}`,
+        kind: 'ammo',
+        ...spec,
+        root,
+        spinner,
+        ring,
+        ringMat,
+        pos,
+        available: true,
+        respawnTimer: 0,
+        respawnSec: 18 + Math.random() * 8,
+        phase: Math.random() * Math.PI * 2,
+      };
+      this.pickups.push(entry);
+      this._attachAmmoMesh(entry);
+    });
+  }
+
+  _attachAmmoMesh(entry) {
+    // Clear previous spinner mesh if respawning as a new ammo type
+    while (entry.spinner.children.length > 0) {
+      entry.spinner.remove(entry.spinner.children[0]);
+    }
+    loadCachedGLTF(entry.url)
+      .then(({ scene }) => {
+        if (this.disposed) return;
+        const clone = scene.clone(true);
+        clone.traverse((c) => {
+          c.userData.sharedAsset = true;
+          if (c.isMesh) {
+            c.castShadow = false;
+            c.receiveShadow = true;
+            c.frustumCulled = true;
+          }
+        });
+        const box = new THREE.Box3().setFromObject(clone);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const maxDim = Math.max(size.x, size.y, size.z, 0.01);
+        const sc = entry.targetSize / maxDim;
+        clone.scale.setScalar(sc);
+        clone.position.set(-center.x * sc, -center.y * sc, -center.z * sc);
+        if (entry.tiltZ) clone.rotation.z = entry.tiltZ;
+        entry.spinner.add(clone);
+      })
+      .catch((err) => console.warn(`Gagal memuat ammo pack ${entry.id}:`, err));
+  }
+
+  collectPickup(pk) {
+    if (!pk || !pk.available) return;
+    pk.available = false;
+    pk.root.visible = false;
+    pk.respawnTimer = pk.respawnSec || 20;
   }
 
   _rawRaycastY(x, z, fromY = 260) {
@@ -716,8 +871,40 @@ export class SavanaWorld {
 
   resolveHouseCollision() {}
 
-  update(dt, _npcPos = null, enemies = null) {
+  update(dt, _npcPos = null, enemies = null, playerPos = null) {
     this.elapsed += dt;
+
+    // Animate & respawn random 3D ammo packs across Savana (distance-culled > 125m for 60 FPS!)
+    for (let i = 0; i < this.pickups.length; i++) {
+      const pk = this.pickups[i];
+      if (!pk.available) {
+        pk.respawnTimer -= dt;
+        if (pk.respawnTimer <= 0) {
+          const nextSpec = this._rollAmmoSpec();
+          const nextPos = this._pickRandomDrySpot(null);
+          Object.assign(pk, nextSpec);
+          pk.pos.copy(nextPos);
+          pk.root.position.copy(nextPos);
+          pk.ringMat.color.setHex(nextSpec.color);
+          pk.spinner.position.y = nextSpec.floatY;
+          pk.available = true;
+          pk.root.visible = true;
+          pk.respawnSec = 18 + Math.random() * 8;
+          this._attachAmmoMesh(pk);
+        }
+        continue;
+      }
+      if (playerPos) {
+        const dx = pk.pos.x - playerPos.x;
+        const dz = pk.pos.z - playerPos.z;
+        const near = dx * dx + dz * dz < 125 * 125;
+        if (pk.root.visible !== near) pk.root.visible = near;
+        if (!near) continue;
+      }
+      pk.spinner.rotation.y += dt * 1.4;
+      pk.spinner.position.y = pk.floatY + Math.sin(this.elapsed * 2.6 + pk.phase) * 0.07;
+      pk.ring.scale.setScalar(1.0 + Math.sin(this.elapsed * 3.0 + pk.phase) * 0.09);
+    }
 
     // Animate flowing water UV scroll (River, Upper Pool, Lake, Waterfall)!
     for (const sc of this.uvScrollers) {
@@ -859,6 +1046,12 @@ export class SavanaWorld {
     for (const m of this._basicMatCache.values()) m.dispose();
     this._basicMatCache.clear();
     if (this._flashMats) for (const m of this._flashMats) m.dispose();
+    if (this._ammoRingGeo) this._ammoRingGeo.dispose();
+    if (this._ammoPlinthGeo) this._ammoPlinthGeo.dispose();
+    if (this._ammoPlinthMat) this._ammoPlinthMat.dispose();
+    for (const pk of this.pickups) {
+      if (pk.ringMat) pk.ringMat.dispose();
+    }
     this._sharedUnitBox.dispose();
     this._sharedBulletGeo.dispose();
     this._sharedArrowGeo.dispose();

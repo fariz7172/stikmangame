@@ -16,7 +16,7 @@ function toMap(tx, tz, pxSize) {
 }
 
 function drawWorldCanvas(ctx, pxSize, opts) {
-  const { meta, playerPos, playerYaw, returnGatePos, enemies = [], isFull = false } = opts;
+  const { meta, playerPos, playerYaw, returnGatePos, enemies = [], pickups = [], isFull = false } = opts;
   const s = pxSize;
   const sc = s / SIZE;
 
@@ -149,7 +149,20 @@ function drawWorldCanvas(ctx, pxSize, opts) {
     }
   }
 
-  // 8. Live Goblin Enemy dots
+  // 8a. Live Random Ammo Pack dots
+  for (const pk of pickups) {
+    if (!pk.available || !pk.pos) continue;
+    const [ax, ay] = toMap(pk.pos.x, pk.pos.z, s);
+    ctx.beginPath();
+    ctx.arc(ax, ay, isFull ? 3.8 : 2.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#34d399';
+    ctx.fill();
+    ctx.strokeStyle = '#064e3b';
+    ctx.lineWidth = isFull ? 1.1 : 0.7;
+    ctx.stroke();
+  }
+
+  // 8b. Live Goblin Enemy dots
   for (const en of enemies) {
     if (!en.alive) continue;
     const [ex, ey] = toMap(en.root.position.x, en.root.position.z, s);
@@ -220,8 +233,8 @@ export function getSavanaLandmarks(meta, returnGatePos) {
   return list;
 }
 
-export function renderSavanaMaps({ miniCanvas, fullCanvas, isFullOpen, meta, playerPos, playerYaw, returnGatePos, enemies }) {
-  const opts = { meta, playerPos, playerYaw, returnGatePos, enemies };
+export function renderSavanaMaps({ miniCanvas, fullCanvas, isFullOpen, meta, playerPos, playerYaw, returnGatePos, enemies, pickups }) {
+  const opts = { meta, playerPos, playerYaw, returnGatePos, enemies, pickups };
   if (miniCanvas) {
     const ctx = miniCanvas.getContext('2d');
     if (ctx) drawWorldCanvas(ctx, miniCanvas.width, { ...opts, isFull: false });

@@ -833,12 +833,12 @@ async function enterSavanaFromIsland() {
   camera.updateProjectionMatrix();
   sun.intensity = 2.45;
   hemi.intensity = 1.12;
-  const sDist = 58;
+  const sDist = 42;
   sun.shadow.camera.left = -sDist;
   sun.shadow.camera.right = sDist;
   sun.shadow.camera.top = sDist;
   sun.shadow.camera.bottom = -sDist;
-  sun.shadow.camera.far = 220;
+  sun.shadow.camera.far = 190;
   sun.shadow.camera.updateProjectionMatrix();
 
   activeChar.root.position.copy(savana.spawnPos);
@@ -3227,9 +3227,11 @@ function animate() {
   if (savana) {
     savana.update(dt, null, enemyManager ? enemyManager.getLivingEnemies() : null);
     if (activeChar && currentScene === 'savana') {
-      // Keep crisp dynamic directional shadows tracking player across the 1.28 km world!
-      sun.target.position.copy(activeChar.root.position);
-      sun.position.copy(activeChar.root.position).add(new THREE.Vector3(55, 92, 48));
+      // Keep crisp dynamic directional shadows tracking player across the 1.28 km world (snapped every 2m to avoid jitter!)
+      if (activeChar.root.position.distanceToSquared(sun.target.position) > 4.0) {
+        sun.target.position.copy(activeChar.root.position);
+        sun.position.copy(activeChar.root.position).add(new THREE.Vector3(55, 92, 48));
+      }
       const bio = savana.detectBiome(activeChar.root.position.x, activeChar.root.position.z);
       if (bio.id !== currentSavanaBiomeId) {
         currentSavanaBiomeId = bio.id;

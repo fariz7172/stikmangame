@@ -103,16 +103,17 @@ export class GoblinEnemyManager {
     root.name = `Enemy_${zone.id}`;
     const model = SkeletonUtils.clone(this._asset.scene);
 
-    // Clone materials lightly only on body mesh so each Goblin can flash red independently on hit,
-    // while sharing 100% of GPU textures & geometries (0 extra texture VRAM!)
+    // Clone ONLY the Goblin body material so each Goblin can flash red independently on hit,
+    // while sharing 100% of club/FX materials & GPU textures (huge memory + shader compile win!).
     const flashMaterials = [];
     model.traverse((obj) => {
       if (obj.isMesh || obj.isSkinnedMesh) {
-        obj.frustumCulled = false;
         const isRockFx = obj.name.includes('RockFX');
-        obj.castShadow = !isRockFx;
-        obj.receiveShadow = true;
-        if (!isRockFx && obj.material) {
+        const isClub = obj.name.includes('Club');
+        obj.frustumCulled = !isRockFx;
+        obj.castShadow = !isRockFx && !isClub;
+        obj.receiveShadow = !isRockFx;
+        if (!isRockFx && !isClub && obj.material) {
           if (Array.isArray(obj.material)) {
             obj.material = obj.material.map((m) => {
               const c = m.clone();
@@ -215,6 +216,10 @@ export class GoblinEnemyManager {
       knockVel: new THREE.Vector3(),
       respawnTimer: 0,
       showBarTimer: 0,
+      lodAccum: 0,
+      lodTick: Math.floor(Math.random() * 3),
+      lastGroundX: zone.pos.x,
+      lastGroundZ: zone.pos.z,
     };
 
     root.rotation.y = enemy.facingAngle;
@@ -369,7 +374,27 @@ export class GoblinEnemyManager {
     if (this.disposed || !this.ready) return;
 
     for (const en of this.enemies) {
-      en.mixer.update(dt);
+      const distToPlayer = playerPos ? Math.hypot(playerPos.x - en.root.position.x, playerPos.z - en.root.position.z) : 999;
+
+      // Aggressive Distance Culling in 1.28km Savana: distant Goblins skip draw, shadows, AI & mixer updates!
+      if (this.isSavana && en.alive && en.state === 'patrol') {
+        if (distToPlayer > 115) {
+          if (en.root.visible) en.root.visible = false;
+          continue;
+        }
+        if (!en.root.visible) en.root.visible = true;
+      }
+
+      if (this.isSavana && distToPlayer > 60 && en.state === 'patrol') {
+        en.lodAccum += dt;
+        en.lodTick = (en.lodTick + 1) % 3;
+        if (en.lodTick !== 0) continue;
+        en.mixer.update(en.lodAccum);
+        en.lodAccum = 0;
+      } else {
+        en.mixer.update(dt + en.lodAccum);
+        en.lodAccum = 0;
+      }
 
       // Update brief red-white hit flash emissive on Goblin body
       if (en.hitFlashTimer > 0) {
@@ -418,7 +443,6 @@ export class GoblinEnemyManager {
         continue;
       }
 
-      const distToPlayer = playerPos ? Math.hypot(playerPos.x - en.root.position.x, playerPos.z - en.root.position.z) : 999;
       const distFromHome = Math.hypot(en.root.position.x - en.zone.pos.x, en.root.position.z - en.zone.pos.z);
 
       // State: HIT STAGGER
@@ -609,7 +633,13 @@ export class GoblinEnemyManager {
       }
       if (world) {
         world.resolveHouseCollision(en.root.position, false);
-        en.root.position.y = world.getGroundHeight(en.root.position.x, en.root.position.z).y;
+        const gxDiff = en.root.position.x - en.lastGroundX;
+        const gzDiff = en.root.position.z - en.lastGroundZ;
+        if (gxDiff * gxDiff + gzDiff * gzDiff > 0.12) {
+          en.root.position.y = world.getGroundHeight(en.root.position.x, en.root.position.z).y;
+          en.lastGroundX = en.root.position.x;
+          en.lastGroundZ = en.root.position.z;
+        }
       }
     }
 

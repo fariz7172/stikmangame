@@ -117,7 +117,9 @@ export class SavanaWorld {
     this.bed = null;
 
     this.walkableMeshes = [];
+    this.terrainMeshes = [];
     this.bridgeDeckMeshes = [];
+    this.bridgeZones = [];
     this.uvScrollers = [];
     this.foamMats = [];
     this.clonedMats = [];
@@ -132,6 +134,7 @@ export class SavanaWorld {
     this._rayOrigin = new THREE.Vector3();
     this._rayDown = new THREE.Vector3(0, -1, 0);
     this._heightCache = { x: 1e9, z: 1e9, y: 0, valid: false };
+    this._spatialHeightCache = new Map();
     this._lastBiome = 'savana_plains';
 
     // Shared compact particle pool for footsteps / attacks in Savana!
@@ -293,6 +296,7 @@ export class SavanaWorld {
           this.walkableMeshes.push(obj);
         }
       } else if (WALKABLE_NAMES.has(objName) || WALKABLE_NAMES.has(parentName)) {
+        this.terrainMeshes.push(obj);
         this.walkableMeshes.push(obj);
       }
 
@@ -329,6 +333,18 @@ export class SavanaWorld {
     this.group.add(root);
     this.landscapeRoot = root;
     root.updateMatrixWorld(true);
+
+    // Precompute bridge/pier proximity zones so 99% of terrain queries skip bridge raycasts completely!
+    this.bridgeZones = [];
+    if (Array.isArray(meta.bridges_blender)) {
+      for (const [bx, by] of meta.bridges_blender) {
+        this.bridgeZones.push({ x: bx, z: -by, rSq: 44 * 44 });
+      }
+    }
+    if (meta.biomes?.grand_lake?.pier_blender) {
+      const [px, py] = meta.biomes.grand_lake.pier_blender;
+      this.bridgeZones.push({ x: px, z: -py, rSq: 36 * 36 });
+    }
 
     // Find a clean, flat, dry Savana Plains spawn right in front of the Return Gate!
     this._placeReturnGateAndSpawn();
@@ -476,50 +492,75 @@ export class SavanaWorld {
     };
   }
 
+  _isNearBridge(x, z) {
+    for (let i = 0; i < this.bridgeZones.length; i++) {
+      const bz = this.bridgeZones[i];
+      const dx = x - bz.x;
+      const dz = z - bz.z;
+      if (dx * dx + dz * dz <= bz.rSq) return true;
+    }
+    return false;
+  }
+
+  _rawTerrainY(x, z, fromY = 260) {
+    const target = this.terrainMeshes.length > 0 ? this.terrainMeshes : this.walkableMeshes;
+    if (target.length === 0) return null;
+    this._rayOrigin.set(x, fromY, z);
+    this._raycaster.set(this._rayOrigin, this._rayDown);
+    this._raycaster.far = 360;
+    const hits = this._raycaster.intersectObjects(target, false);
+    if (hits.length > 0) return hits[0].point.y;
+    return null;
+  }
+
   _sampleBridgeDeckY(x, z, fromY = 260) {
-    if (this.bridgeDeckMeshes.length === 0) return null;
+    if (this.bridgeDeckMeshes.length === 0 || !this._isNearBridge(x, z)) return null;
     const probeOffsets = [[0, 0], [0.34, 0], [-0.34, 0], [0, 0.34], [0, -0.34]];
     let bestY = null;
     for (const [ox, oz] of probeOffsets) {
       this._rayOrigin.set(x + ox, fromY, z + oz);
       this._raycaster.set(this._rayOrigin, this._rayDown);
-      this._raycaster.far = 360;
+      this._raycaster.far = 16;
       const hits = this._raycaster.intersectObjects(this.bridgeDeckMeshes, false);
       if (hits.length > 0) {
         const y = hits[0].point.y;
-        // Skip hits way below current water surface if somehow inverted, pick highest plank deck near feet
         if (bestY === null || y > bestY) bestY = y;
-        if (ox === 0 && oz === 0) return y; // Exact center plank hit — fast return!
+        if (ox === 0 && oz === 0) return y;
       }
     }
     return bestY;
   }
 
   getGroundHeight(x, z) {
-    const dx = x - this._heightCache.x;
-    const dz = z - this._heightCache.z;
-    if (this._heightCache.valid && dx * dx + dz * dz < 0.008) {
-      return { y: this._heightCache.y, onStairs: false };
+    // Fast spatial cell cache (0.5m cells) — eliminates cache thrashing between player & 11 Goblins!
+    const cx = Math.round(x * 2);
+    const cz = Math.round(z * 2);
+    const key = cx * 4096 + cz;
+    const cached = this._spatialHeightCache.get(key);
+    if (cached !== undefined) {
+      return { y: cached, onStairs: false };
     }
-    const nearFromY = this._heightCache.valid ? Math.min(260, this._heightCache.y + 2.4) : 260;
 
-    // 1. Check flat bridge deck planks first (prevents falling through plank seams onto the riverbed!)
-    let bridgeY = this._sampleBridgeDeckY(x, z, nearFromY);
-    if (bridgeY !== null && bridgeY > this.waterY - 0.1) {
-      this._heightCache.x = x;
-      this._heightCache.z = z;
-      this._heightCache.y = bridgeY;
-      this._heightCache.valid = true;
-      return { y: bridgeY, onStairs: false };
+    // 1. Check bridge deck planks ONLY when actually near one of the 3 bridges or fishing pier!
+    const nearBridge = this._isNearBridge(x, z);
+    if (nearBridge) {
+      const bridgeY = this._sampleBridgeDeckY(x, z, 18);
+      if (bridgeY !== null && bridgeY > this.waterY - 0.1) {
+        if (this._spatialHeightCache.size > 2500) this._spatialHeightCache.clear();
+        this._spatialHeightCache.set(key, bridgeY);
+        this._heightCache.y = bridgeY;
+        this._heightCache.valid = true;
+        return { y: bridgeY, onStairs: false };
+      }
     }
 
     // 2. Normal terrain / camp / cave floor raycast
-    const fromY = this._heightCache.valid ? Math.max(220, this._heightCache.y + 45) : 260;
-    const hitY = this._rawRaycastY(x, z, fromY);
+    const hitY = this._rawTerrainY(x, z, 260);
     let y = hitY !== null ? hitY : this._heightCache.y;
-    // Allow shallow wading on water edges without sinking underneath rivers or Grand Lake
     const minWaterFloor = this.waterY - 0.18;
     if (y < minWaterFloor) y = minWaterFloor;
+    if (this._spatialHeightCache.size > 2500) this._spatialHeightCache.clear();
+    this._spatialHeightCache.set(key, y);
     this._heightCache.x = x;
     this._heightCache.z = z;
     this._heightCache.y = y;

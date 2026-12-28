@@ -127,31 +127,33 @@
     <div class="action-group emote-group">
       <div class="group-label">EKSPRESI</div>
       <div class="emote-trigger-wrap">
-        <div id="emote-popover" class="emote-popover hidden">
-          <button class="slot-btn emote-btn" data-emote="Wave" title="Menyapa (4)">
-            <span class="slot-key">4</span><span class="slot-ico">👋</span><span class="slot-txt">Sapa</span>
-          </button>
-          <button class="slot-btn emote-btn hot" data-emote="Angry" title="Marah (5)">
-            <span class="slot-key">5</span><span class="slot-ico">💢</span><span class="slot-txt">Marah</span>
-          </button>
-          <button class="slot-btn emote-btn" data-emote="Sad" title="Sedih (6)">
-            <span class="slot-key">6</span><span class="slot-ico">😢</span><span class="slot-txt">Sedih</span>
-          </button>
-          <button class="slot-btn emote-btn" data-emote="Surprised" title="Kaget (7)">
-            <span class="slot-key">7</span><span class="slot-ico">😲</span><span class="slot-txt">Kaget</span>
-          </button>
-          <button class="slot-btn emote-btn" data-emote="Sleep" title="Tidur (8)">
-            <span class="slot-key">8</span><span class="slot-ico">😴</span><span class="slot-txt">Tidur</span>
-          </button>
-          <button class="slot-btn emote-btn" data-emote="Death" title="Mati / KO (9)">
-            <span class="slot-key">9</span><span class="slot-ico">💀</span><span class="slot-txt">KO</span>
-          </button>
-        </div>
         <button id="btn-emote-toggle" class="slot-btn emote-toggle-btn" title="Buka semua ekspresi / emote">
           <span class="slot-ico">😊</span><span class="slot-txt">Emote</span>
         </button>
       </div>
     </div>
+  </div>
+
+  <!-- Floating Emote Popover (mounted outside #hud-bottom so overflow never clips it!) -->
+  <div id="emote-popover" class="emote-popover hidden">
+    <button class="slot-btn emote-btn" data-emote="Wave" title="Menyapa (4)">
+      <span class="slot-key">4</span><span class="slot-ico">👋</span><span class="slot-txt">Sapa</span>
+    </button>
+    <button class="slot-btn emote-btn hot" data-emote="Angry" title="Marah (5)">
+      <span class="slot-key">5</span><span class="slot-ico">💢</span><span class="slot-txt">Marah</span>
+    </button>
+    <button class="slot-btn emote-btn" data-emote="Sad" title="Sedih (6)">
+      <span class="slot-key">6</span><span class="slot-ico">😢</span><span class="slot-txt">Sedih</span>
+    </button>
+    <button class="slot-btn emote-btn" data-emote="Surprised" title="Kaget (7)">
+      <span class="slot-key">7</span><span class="slot-ico">😲</span><span class="slot-txt">Kaget</span>
+    </button>
+    <button class="slot-btn emote-btn" data-emote="Sleep" title="Tidur (8)">
+      <span class="slot-key">8</span><span class="slot-ico">😴</span><span class="slot-txt">Tidur</span>
+    </button>
+    <button class="slot-btn emote-btn" data-emote="Death" title="Mati / KO (9)">
+      <span class="slot-key">9</span><span class="slot-ico">💀</span><span class="slot-txt">KO</span>
+    </button>
   </div>
 
   <!-- Fullscreen Savana World Map Modal (Press M or click Minimap) -->

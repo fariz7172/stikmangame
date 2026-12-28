@@ -510,19 +510,20 @@ button.pill-badge:hover {
 }
 
 .emote-popover {
-  position: absolute;
-  bottom: calc(100% + 12px);
-  right: 0;
+  position: fixed;
+  bottom: 100px;
+  left: 50%;
+  transform: translateX(-50%);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
-  padding: 10px;
+  gap: 8px;
+  padding: 11px;
   border-radius: 16px;
   background: var(--bg-glass-strong);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(14px);
-  z-index: 40;
+  z-index: 55;
 }
 
 .map-fast-travel {

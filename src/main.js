@@ -2951,6 +2951,15 @@ if (ui.btnEmoteToggle && ui.emotePopover) {
     e.stopPropagation();
     const isHidden = ui.emotePopover.classList.toggle('hidden');
     ui.btnEmoteToggle.classList.toggle('open', !isHidden);
+    if (!isHidden) {
+      // Anchor popup cleanly right above the Emote button on any viewport width!
+      const rect = ui.btnEmoteToggle.getBoundingClientRect();
+      const popW = ui.emotePopover.offsetWidth || 216;
+      const desiredLeft = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+      ui.emotePopover.style.left = `${Math.round(desiredLeft)}px`;
+      ui.emotePopover.style.transform = 'none';
+      ui.emotePopover.style.bottom = `${Math.round(window.innerHeight - rect.top + 14)}px`;
+    }
   });
   document.addEventListener('click', (e) => {
     if (

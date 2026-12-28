@@ -383,48 +383,69 @@ export class SavanaWorld {
     return types[Math.floor(Math.random() * types.length)];
   }
 
-  _pickRandomDrySpot(zoneHint = null) {
-    // Biased random regions covering all 5 Savana biomes + near spawn!
+  _pickRandomDrySpot(excludeId = null) {
+    // Wide random spread across all 5 Savana biomes — strictly away from the Return Gate & spaced apart!
     const zones = [
-      { cx: 0, cz: 215, r: 42 },      // Padang Savana near spawn
-      { cx: 32, cz: 135, r: 65 },     // Central Savana & Bridge 2
-      { cx: -35, cz: 290, r: 75 },    // Southern Savana plains
-      { cx: 145, cz: -25, r: 65 },    // Lake shore & pier
+      { cx: -65, cz: 360, r: 120 },   // Far South-West Savana
+      { cx: 140, cz: 310, r: 130 },   // Far South-East Savana
+      { cx: 290, cz: 190, r: 120 },   // East Savana plains
+      { cx: 45, cz: 105, r: 95 },     // Central Savana near Bridge 2
+      { cx: 155, cz: -15, r: 85 },    // Lake shore & pier area
       { cx: 175, cz: -83, r: 22 },    // Lake Oasis Island
-      { cx: -275, cz: 185, r: 110 },  // Forest Biome
-      { cx: -255, cz: -145, r: 65 },  // Cave Approach
-      { cx: 88, cz: -310, r: 70 },    // Waterfall & Cliffs approach
+      { cx: 340, cz: -160, r: 110 },  // Far East Highlands
+      { cx: -270, cz: 190, r: 145 },  // Forest Biome
+      { cx: -410, cz: 60, r: 110 },   // West Forest edge
+      { cx: -245, cz: -145, r: 85 },  // Cave Approach
+      { cx: -110, cz: -280, r: 115 }, // North-West Valley
+      { cx: 115, cz: -310, r: 95 },   // Waterfall & Cliffs approach
     ];
-    for (let attempt = 0; attempt < 18; attempt++) {
-      const z = zoneHint && attempt < 8 ? zoneHint : zones[Math.floor(Math.random() * zones.length)];
-      const ang = Math.random() * Math.PI * 2;
-      const rad = Math.sqrt(Math.random()) * z.r;
-      const x = Math.max(-560, Math.min(560, z.cx + Math.cos(ang) * rad));
-      const pz = Math.max(-560, Math.min(560, z.cz + Math.sin(ang) * rad));
-      const y = this.getGroundHeight(x, pz).y;
-      if (y > this.waterY + 0.55 && y < 65) {
-        return new THREE.Vector3(x, y, pz);
+    const gatePos = this.returnGate?.pos || this.spawnPos;
+    const minGateDist = 60;
+
+    for (let pass = 0; pass < 2; pass++) {
+      const minSpacing = pass === 0 ? 90 : 52;
+      for (let attempt = 0; attempt < 36; attempt++) {
+        const z = zones[Math.floor(Math.random() * zones.length)];
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * z.r;
+        const x = Math.max(-560, Math.min(560, z.cx + Math.cos(ang) * rad));
+        const pz = Math.max(-560, Math.min(560, z.cz + Math.sin(ang) * rad));
+
+        // Keep strictly away from Return Gate & initial spawn!
+        if (Math.hypot(x - gatePos.x, pz - gatePos.z) < minGateDist) continue;
+        if (Math.hypot(x - this.spawnPos.x, pz - this.spawnPos.z) < minGateDist) continue;
+
+        // Enforce wide spacing from every other active ammo pack!
+        let tooClose = false;
+        for (let k = 0; k < this.pickups.length; k++) {
+          const other = this.pickups[k];
+          if (!other.available || other.id === excludeId) continue;
+          if (Math.hypot(x - other.pos.x, pz - other.pos.z) < minSpacing) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) continue;
+
+        const y = this.getGroundHeight(x, pz).y;
+        if (y > this.waterY + 0.55 && y < 65) {
+          return new THREE.Vector3(x, y, pz);
+        }
       }
     }
-    return new THREE.Vector3(this.spawnPos.x + (Math.random() - 0.5) * 18, this.spawnPos.y, this.spawnPos.z - 14 - Math.random() * 14);
+    // Safe fallback far from gate
+    return new THREE.Vector3(-190 + (Math.random() - 0.5) * 160, 12, 120 + (Math.random() - 0.5) * 160);
   }
 
   _buildRandomAmmoPickups() {
     this._ammoRingGeo = new THREE.RingGeometry(0.46, 0.66, 20);
     this._ammoPlinthGeo = new THREE.CylinderGeometry(0.40, 0.48, 0.10, 12);
     this._ammoPlinthMat = makeMat(0x78350f, 0.85);
-    this.ownedObjects.push();
 
-    // Ensure 2 guaranteed visible starter packs right near spawn, then 12 spread randomly across all 5 biomes!
-    const hints = [
-      { cx: this.spawnPos.x - 9, cz: this.spawnPos.z - 14, r: 7 },
-      { cx: this.spawnPos.x + 11, cz: this.spawnPos.z - 18, r: 7 },
-      null, null, null, null, null, null, null, null, null, null, null, null,
-    ];
-
-    hints.forEach((hint, i) => {
+    // Spawn 12 widely spaced random ammo packs across all 5 biomes (never near the Return Gate!)
+    for (let i = 0; i < 12; i++) {
       const spec = this._rollAmmoSpec();
-      const pos = this._pickRandomDrySpot(hint);
+      const pos = this._pickRandomDrySpot(`sav_ammo_${i}`);
       const root = new THREE.Group();
       root.position.copy(pos);
 
@@ -463,7 +484,7 @@ export class SavanaWorld {
       };
       this.pickups.push(entry);
       this._attachAmmoMesh(entry);
-    });
+    }
   }
 
   _attachAmmoMesh(entry) {
@@ -881,7 +902,7 @@ export class SavanaWorld {
         pk.respawnTimer -= dt;
         if (pk.respawnTimer <= 0) {
           const nextSpec = this._rollAmmoSpec();
-          const nextPos = this._pickRandomDrySpot(null);
+          const nextPos = this._pickRandomDrySpot(pk.id);
           Object.assign(pk, nextSpec);
           pk.pos.copy(nextPos);
           pk.root.position.copy(nextPos);
